@@ -166,6 +166,22 @@ class BatchConfigTests(BatchFixtures, unittest.TestCase):
             {"keep", "other"},
         )
 
+    def test_min_fastq_reads_gdna_can_be_overridden_per_batch(self):
+        for batch in ("batch_01", "batch_02"):
+            self.write_batch(batch, ("gDNA",))
+        config = self.prepared(
+            {"batch_01": {"modality": "gDNA", "min_fastq_reads_gDNA": 0},
+             "batch_02": {"modality": "gDNA"}},
+            min_fastq_reads_gDNA=5,
+        )
+        self.assertEqual(
+            prepare_modality_config(config["batch_01"], "gDNA")["sample_to_fqid"],
+            {"shared_cell": ["same_id"]},
+        )
+        with self.assertLogs("workflow_config", level="WARNING"):
+            with self.assertRaisesRegex(ValueError, "min_fastq_reads_gDNA=5"):
+                prepare_modality_config(config["batch_02"], "gDNA")
+
     def test_batch_metadata_override_is_independent(self):
         self.write_batch("delivery", ("gDNA",))
         delivery = self.root / "data" / "delivery" / "gDNA"

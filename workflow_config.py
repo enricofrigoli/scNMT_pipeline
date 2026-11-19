@@ -4,6 +4,7 @@ from collections import defaultdict
 from copy import deepcopy
 from pathlib import Path
 import gzip
+import logging
 import os
 import re
 import shlex
@@ -29,7 +30,7 @@ BATCH_OPTIONS = {
     "modality", "samples", "reference", "ilse_info",
     "umiextract_args", "umicount_args", "star_index_args", "star_align_args",
     "biscuit_index_alg", "biscuit_align_args", "biscuit_pileup_args",
-    "generate_QC_plots",
+    "generate_QC_plots", "min_fastq_reads_gDNA",
     *(f"methscan_{step}_args" for step in METHSCAN_STEPS),
 }
 
@@ -117,6 +118,10 @@ def normalize_config(raw_config: dict, base_dir: str | Path) -> dict:
         reference["biscuit_index"] = str(prefix)
 
     if "gDNA" in selected:
+        minimum = config.get("min_fastq_reads_gDNA", 0)
+        if isinstance(minimum, bool) or not isinstance(minimum, int) or minimum < 0:
+            raise ValueError("min_fastq_reads_gDNA must be a non-negative integer")
+        config["min_fastq_reads_gDNA"] = minimum
         config["methscan_filter_cell_names"] = validate_methscan_args(config)
     if "cDNA" in selected:
         config["umicount_stranded"] = validate_umicount_args(config)
@@ -498,6 +503,17 @@ def find_fastq_pair(fqid: str, searchdirs: list[str], modality: str) -> dict[str
     )
 
 
+def fastq_has_min_reads(fastq: str, minimum: int) -> bool:
+    """Check a four-line gzipped FASTQ, stopping once the threshold is reached."""
+    if minimum == 0:
+        return True
+    with gzip.open(fastq, "rb") as handle:
+        for line_number, _ in enumerate(handle, start=1):
+            if line_number == minimum * 4:
+                return True
+    return False
+
+
 def prepare_modality_config(config: dict, modality: str) -> dict:
     """Build one isolated workflow's config and sample-to-read lookup tables."""
     layer_config = deepcopy(config)
@@ -579,6 +595,30 @@ def prepare_modality_config(config: dict, modality: str) -> dict:
             f"{modality}: no samples with FASTQ IDs were selected. Check metadata "
             "and samples filters; omit samples or set samples: [] to include all samples."
         )
+    minimum = config.get("min_fastq_reads_gDNA", 0)
+    if modality == "gDNA" and minimum > 0:
+        retained_reads = {}
+        for fqid, reads in fqid_to_reads.items():
+            if all(fastq_has_min_reads(path, minimum) for path in reads.values()):
+                retained_reads[fqid] = reads
+            else:
+                logging.getLogger(__name__).warning(
+                    "gDNA: skipping FASTQ pair %s: at least one mate has fewer "
+                    "than min_fastq_reads_gDNA=%d reads", fqid, minimum,
+                )
+        sample_to_fqid = {
+            sample: [fqid for fqid in fqids if fqid in retained_reads]
+            for sample, fqids in sample_to_fqid.items()
+        }
+        sample_to_fqid = {
+            sample: fqids for sample, fqids in sample_to_fqid.items() if fqids
+        }
+        fqid_to_reads = retained_reads
+        if not sample_to_fqid:
+            raise ValueError(
+                f"gDNA: no FASTQ pairs passed min_fastq_reads_gDNA={minimum}; "
+                "both mates of each pair must meet the threshold"
+            )
     layer_config["sample_to_fqid"] = dict(sample_to_fqid)
     layer_config["fqid_to_reads"] = fqid_to_reads
     if layer_config.get("star_index_generated"):

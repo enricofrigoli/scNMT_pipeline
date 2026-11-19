@@ -20,6 +20,10 @@ reference:
 # it can also be set inside a single batch.
 generate_QC_plots: true
 
+# Minimum reads in each raw gDNA mate; skip the pair if either falls below.
+# 0 disables filtering. Can also be overridden inside an individual batch.
+min_fastq_reads_gDNA: 15000
+
 batches:
   batch_01:
     modality: both

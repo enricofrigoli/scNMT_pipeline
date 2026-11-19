@@ -199,6 +199,46 @@ class WorkflowConfigTests(unittest.TestCase):
         )
         self.assertEqual(metadata.read_bytes(), original)
 
+    def write_reads(self, fastq, fqid, read, count):
+        with gzip.open(fastq / f"{fqid}_R{read}.fastq.gz", "wt") as handle:
+            for index in range(count):
+                handle.write(f"@r{index}\n{'A' * FIXTURE_READ_LENGTH}\n+\n"
+                             f"{'I' * FIXTURE_READ_LENGTH}\n")
+
+    def test_min_fastq_reads_gdna_must_be_non_negative_integer(self):
+        self.create_layer("gDNA", [("cell", "id")])
+        for value in (-1, 1.5, "100", True, None):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "min_fastq_reads_gDNA"):
+                    self.normalized(modality="gDNA", min_fastq_reads_gDNA=value)
+
+    def test_min_fastq_reads_gdna_drops_pairs_with_a_short_mate(self):
+        _, fastq = self.create_modern_layer(
+            "gDNA", [("cell_A", "short"), ("cell_A", "deep"), ("cell_B", "one_mate")]
+        )
+        for read in (1, 2):
+            self.write_reads(fastq, "deep", read, 3)
+        self.write_reads(fastq, "one_mate", 1, 3)
+        config = self.normalized(modality="gDNA", min_fastq_reads_gDNA=3)
+        with self.assertLogs("workflow_config", level="WARNING") as logs:
+            layer = prepare_modality_config(config, "gDNA")
+        self.assertEqual(layer["sample_to_fqid"], {"cell_A": ["deep"]})
+        self.assertEqual(set(layer["fqid_to_reads"]), {"deep"})
+        self.assertEqual(len(logs.output), 2)
+
+    def test_min_fastq_reads_gdna_fails_when_every_pair_is_dropped(self):
+        self.create_modern_layer("gDNA", [("cell_A", "short")])
+        config = self.normalized(modality="gDNA", min_fastq_reads_gDNA=2)
+        with self.assertLogs("workflow_config", level="WARNING"):
+            with self.assertRaisesRegex(ValueError, "no FASTQ pairs passed"):
+                prepare_modality_config(config, "gDNA")
+
+    def test_min_fastq_reads_gdna_does_not_filter_cdna(self):
+        self.create_modern_layer("cDNA", [("cell_A", "short")])
+        config = self.normalized(modality="cDNA", min_fastq_reads_gDNA=2)
+        layer = prepare_modality_config(config, "cDNA")
+        self.assertEqual(layer["sample_to_fqid"], {"cell_A": ["short"]})
+
     def test_modern_metadata_keeps_resequenced_stems_and_deduplicates_mate_rows(self):
         self.create_modern_layer(
             "gDNA", [("cell_A", "run_1"), ("cell_A", "run_2"), ("cell_A", "run_1")]

@@ -210,6 +210,12 @@ Preview the migration with `snakemake -n --cores 4 --sdm conda`. Changing `envs/
 
 ## BISCUIT configuration
 
+Set `min_fastq_reads_gDNA` to skip near-empty gDNA FASTQ pairs before alignment. A pair is kept only if both mates contain at least that many reads; skipped pairs are logged as warnings, and a cell is dropped when none of its pairs remain. The default `0` disables the check. Set it at the top level for all batches or inside a batch to override it:
+
+```yaml
+min_fastq_reads_gDNA: 15000
+```
+
 BISCUIT is pinned to `1.10.2.20260818` in `envs/biscuit.yaml`. This release
 includes the fix for malformed NOMe methylation statistics emitted by 1.7.1.
 Run with `--sdm conda` to use the pinned environment.
