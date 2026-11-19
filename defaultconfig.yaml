@@ -16,7 +16,7 @@ generate_QC_plots: true
 # Minimum reads in each raw gDNA mate; a FASTQ pair is skipped (with a warning)
 # if either mate falls below it. 0 disables filtering. Can also be overridden
 # inside an individual batch.
-min_fastq_reads_gDNA: 0
+min_fastq_reads_gDNA: 15000
 
 # Input/output roots default to data/ and results/ beside Snakefile.
 # Optional datadir and outdir overrides in snakeconfig.yaml must be absolute.

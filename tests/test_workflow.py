@@ -70,6 +70,8 @@ class WorkflowDryRunTests(unittest.TestCase):
             "modality": modality,
             "pipeline": pipeline,
             "reference": self.reference if reference is None else reference,
+            # Fixture FASTQs hold one read, below the defaultconfig threshold.
+            "min_fastq_reads_gDNA": 0,
         }
         config.update(overrides)
         (self.root / "snakeconfig.yaml").write_text(yaml.safe_dump(config))

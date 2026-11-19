@@ -54,7 +54,7 @@ Repository guide for agentic coding in this project.
 - Final batch matrices are `<batch>.star_umite.h5ad` and `<batch>.biscuit_methscan.h5ad`; retain legacy output names when `batches` is absent.
 - Deduplicate repeated FASTQ IDs within a cell.
 - Configure Methscan through string fields `methscan_prepare_args`, `methscan_filter_args`, `methscan_smooth_args`, `methscan_scan_args`, and `methscan_matrix_args`.
-- `min_fastq_reads_gDNA` (non-negative integer, default 0 = off) drops gDNA FASTQ pairs whose mates fall below the read threshold at config time, with a warning; cDNA ignores it.
+- `min_fastq_reads_gDNA` (non-negative integer; 15000 in `defaultconfig.yaml`, 0 = off) drops gDNA FASTQ pairs whose mates fall below the read threshold at config time, with a warning; cDNA ignores it.
 - Configure BISCUIT pileup through `biscuit_pileup_args`, defaulting to `-p` to keep improper pairs; the workflow always adds `-N` for NOMe-seq.
 - Install UMITE from `github.com/enricofrigoli/umite` at the commit pinned in `envs/umite.yaml`, not from PyPI; that fork provides CIGAR-aware lookup and `umicount --stranded`.
 - Configure UMITE through the verbatim strings `umiextract_args` and `umicount_args`; reject options the workflow supplies itself (inputs, outputs, logs, cores, GTF options, `--combine_unspliced`).

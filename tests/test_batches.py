@@ -268,12 +268,16 @@ class BatchConfigTests(BatchFixtures, unittest.TestCase):
 class BatchWorkflowTests(BatchFixtures, unittest.TestCase):
     def setUp(self):
         super().setUp()
-        for filename in ("Snakefile", "defaultconfig.yaml", "workflow_config.py"):
+        for filename in (
+            "Snakefile", "defaultconfig.yaml", "workflow_config.py", "multiqc_config.yaml",
+        ):
             shutil.copy2(REPO / filename, self.root / filename)
         for directory in ("modules", "envs", "scripts"):
             shutil.copytree(REPO / directory, self.root / directory)
 
     def run_snakemake(self, config, *arguments):
+        # Fixture FASTQs hold one read, below the defaultconfig threshold.
+        config = {"min_fastq_reads_gDNA": 0} | config
         (self.root / "snakeconfig.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
         result = subprocess.run(
             [sys.executable, "-m", "snakemake", "--cores", "2", "--printshellcmds", *arguments],
