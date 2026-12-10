@@ -331,6 +331,56 @@ class WorkflowDryRunTests(unittest.TestCase):
                 if mode != "no":
                     self.assertIn(f"--stranded {mode} \\\n            --combine_unspliced", output)
 
+    def job_block(self, output, rule):
+        blocks = [b.split("\n\n", 1)[0] for b in output.split(f"rule {rule}:\n")[1:]]
+        self.assertEqual(len(blocks), 1, output)
+        return blocks[0]
+
+    def test_nome_seq_default_reads_hcg_beds(self):
+        output = self.dry_run("gDNA", "biscuit_methscan")
+        prepare = self.job_block(output, "gDNA_prepare_methscan_data_and_rename_columns")
+        self.assertIn("dna_only_HCG.bed", prepare)
+        self.assertNotIn("_CG.bed", prepare)
+        self.assertNotIn("extract_methylation_CG", output)
+
+    def test_without_nome_seq_methscan_reads_all_cpg_beds(self):
+        output = self.dry_run("gDNA", "biscuit_methscan", nome_seq=False)
+        prepare = self.job_block(output, "gDNA_prepare_methscan_data_and_rename_columns")
+        self.assertIn("dna_only_CG.bed", prepare)
+        self.assertNotIn("_HCG.bed", prepare)
+        self.assertIn("rule gDNA_extract_methylation_CG:", output)
+        # Nothing else needs the HCG/GCH beds without QC.
+        self.assertNotIn("rule gDNA_extract_methylation:", output)
+        # The pileup stays in NOMe mode: it provides the context labels and HCH.
+        self.assertIn(" -N -w ", output)
+
+    def test_nome_seq_qc_profiles_and_reports_gpc(self):
+        output = self.dry_run(
+            "gDNA", "biscuit_methscan",
+            reference=self.qc_reference(), generate_QC_plots=True,
+        )
+        self.assertIn("rule gDNA_prepare_methscan_data_GpC:", output)
+        self.assertIn("results/gDNA/qc/profiles/TSS_GpC.csv", output)
+        self.assertIn("--gpc ", self.job_block(output, "gDNA_qc_plot_region_profiles"))
+        self.assertNotIn("--no-gpc", output)
+
+    def test_without_nome_seq_qc_drops_gpc(self):
+        output = self.dry_run(
+            "gDNA", "biscuit_methscan", nome_seq=False,
+            reference=self.qc_reference(), generate_QC_plots=True,
+        )
+        self.assertIn("rule gDNA_extract_methylation_CG:", output)
+        # No GpC signal without the methyltransferase: GCH beds are never needed.
+        for absent in (
+            "rule gDNA_extract_methylation:", "rule gDNA_prepare_methscan_data_GpC:",
+            "_GCH.bed", "_GpC.csv", "--gpc ",
+        ):
+            with self.subTest(absent=absent):
+                self.assertNotIn(absent, output)
+        self.assertIn("results/gDNA/qc/profiles/TSS_CpG.csv", output)
+        self.assertIn("results/gDNA/qc/profiles/TSS_profiles.pdf", output)
+        self.assertIn("--no-gpc", self.job_block(output, "gDNA_qc_conversion_metrics"))
+
     def test_cli_modality_overrides_config_file(self):
         output = self.dry_run("cDNA", "star_umite", cli=("--config", "modality=both"))
         self.assertIn("cDNA_align_to_ref", output)

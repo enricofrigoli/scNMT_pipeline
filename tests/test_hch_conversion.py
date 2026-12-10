@@ -239,6 +239,24 @@ class HchConversionTests(unittest.TestCase):
         self.assertEqual([float(row["conversion_rate_pct"]) for row in rows], [96, 98])
         self.assertEqual([int(row["hch_sites"]) for row in rows], [100, 100])
 
+    def test_cli_no_gpc_omits_only_gpc_methylation(self):
+        cell = self.write_table([chromosome_row()], sample="cell_A")
+        output = self.root / "conversion_metrics.tsv"
+
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), str(cell), "--no-gpc", "-o", str(output)],
+            capture_output=True, text=True, check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with output.open(encoding="utf-8", newline="") as handle:
+            reader = csv.DictReader(handle, delimiter="\t")
+            self.assertEqual(
+                reader.fieldnames,
+                [column for column in OUTPUT_COLUMNS if column != "gpc_meth_pct"],
+            )
+            self.assertEqual(float(next(reader)["conversion_rate_pct"]), 98)
+
 
 if __name__ == "__main__":
     unittest.main()

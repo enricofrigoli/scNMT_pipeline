@@ -196,15 +196,44 @@ rule extract_methylation:
         '''
 
 
+# Without a GpC methyltransferase (nome_seq: false) GCG is an ordinary CpG, so
+# the CpG beds hold HCG and GCG. The NOMe-mode pileup labels the two contexts
+# separately and vcf2bed -t cg matches neither, so both are selected from the
+# all-cytosine output, where -e puts the context in column 5.
+cpg_bed_mark = 'HCG' if config['nome_seq'] else 'CG'
+
+
+rule extract_methylation_CG:
+    input:
+        rules.extract_variants.output.vcf
+    output:
+        join(config['outdir'], 'biscuit/{sample}/{sample}_CG.bed')
+    log: join(config['outdir'], 'biscuit/{sample}/{sample}.biscuit_vcf2bed_CG.log')
+    threads: 1
+    resources:
+        mem_mb=4000,
+        walltime=60
+    conda: '../envs/biscuit.yaml'
+    shell:
+        r'''
+        biscuit vcf2bed -k 1 -t c -e {input:q} 2>> {log:q} \
+            | awk -F '\t' -v OFS='\t' '$5 == "HCG" || $5 == "GCG" {{print $1, $2, $3, $8, $9}}' \
+            > {output:q}
+        '''
+
+
 rule prepare_methscan_data_and_rename_columns:
     input:
-        expand(join(config['outdir'], 'biscuit/{sample}/{sample}_HCG.bed'), sample=sample_to_fqid.keys())
+        expand(
+            join(config['outdir'], f'biscuit/{{sample}}/{{sample}}_{cpg_bed_mark}.bed'),
+            sample=sample_to_fqid.keys()
+        )
     output:
         directory(join(config['outdir'], 'methscan/compact_data'))
     params:
         methscan_args = config['methscan_prepare_args']
     log: join(config['outdir'], 'methscan/methscan_prepare.log')
-    # One job reads every cell's HCG bed, so its cost scales with the batch.
+    # One job reads every cell's CpG bed, so its cost scales with the batch.
     threads: 1
     resources:
         mem_mb=32000,
@@ -214,7 +243,7 @@ rule prepare_methscan_data_and_rename_columns:
         shell('methscan prepare {params.methscan_args} {input} {output} 2> {log}')
         # rename the columns of methscan data to the original sample names
         cell_stats = pd.read_csv(join(str(output), 'cell_stats.csv'))
-        cell_stats['cell_name'] = cell_stats['cell_name'].str.removesuffix('_HCG')
+        cell_stats['cell_name'] = cell_stats['cell_name'].str.removesuffix(f'_{cpg_bed_mark}')
         cell_stats['cell_name'].to_csv(join(str(output), 'column_header.txt'), header=False, index=False)
         cell_stats.to_csv(join(str(output), 'cell_stats.csv'), index=False)
 

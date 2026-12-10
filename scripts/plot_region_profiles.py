@@ -2,7 +2,8 @@
 
 Both marks share one panel per cell: if the GpC labelling worked, accessibility
 rises over the region while CpG methylation falls, and the two curves separate.
-A cell whose GpC trace stays flat did not get labelled.
+A cell whose GpC trace stays flat did not get labelled. Without --gpc (libraries
+without GpC methyltransferase) the panels show CpG methylation only.
 """
 
 import argparse
@@ -58,10 +59,11 @@ def draw_page(cells: list, profile: pd.DataFrame, columns: int, rows: int, regio
     for axis in flat[len(cells):]:
         axis.set_axis_off()
     figure.supxlabel(f"position relative to {region} [kb]", fontsize=8)
-    figure.supylabel("methylation / accessibility", fontsize=8)
-    handles = [
-        plt.Line2D([], [], color=color, label=mark) for mark, color in MARK_STYLE.items()
-    ]
+    marks = [mark for mark in MARK_STYLE if mark in profile.columns]
+    figure.supylabel(
+        "methylation / accessibility" if "GpC" in marks else "CpG methylation", fontsize=8
+    )
+    handles = [plt.Line2D([], [], color=MARK_STYLE[mark], label=mark) for mark in marks]
     figure.legend(handles=handles, loc="outside upper right", fontsize=7, ncol=2)
     return figure
 
@@ -69,7 +71,7 @@ def draw_page(cells: list, profile: pd.DataFrame, columns: int, rows: int, regio
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpg", type=Path, required=True, help="CpG profile CSV")
-    parser.add_argument("--gpc", type=Path, required=True, help="GpC profile CSV")
+    parser.add_argument("--gpc", type=Path, help="GpC profile CSV (NOMe-seq only)")
     parser.add_argument("-o", "--output", type=Path, required=True, help="Output PDF")
     parser.add_argument("--region", default="TSS", help="Region name used in labels")
     parser.add_argument("--bin-size", type=int, default=10, help="Binning in bp")
@@ -82,10 +84,12 @@ def main() -> None:
     args = parser.parse_args()
 
     suffixes = tuple(args.strip_suffix) if args.strip_suffix else DEFAULT_SUFFIXES
-    profile = load_profile(args.cpg, "CpG", args.bin_size, suffixes).merge(
-        load_profile(args.gpc, "GpC", args.bin_size, suffixes),
-        on=["position_binned", "cell_name"], how="outer",
-    )
+    profile = load_profile(args.cpg, "CpG", args.bin_size, suffixes)
+    if args.gpc is not None:
+        profile = profile.merge(
+            load_profile(args.gpc, "GpC", args.bin_size, suffixes),
+            on=["position_binned", "cell_name"], how="outer",
+        )
     cells = sorted(profile["cell_name"].dropna().unique())
     per_page = args.columns * args.rows
     args.output.parent.mkdir(parents=True, exist_ok=True)

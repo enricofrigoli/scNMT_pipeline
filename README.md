@@ -226,7 +226,13 @@ pinned environment.
 mm39 alignments were killed by LSF for exceeding memory, and peaks reach about
 47 GB at 16 threads.
 
-`biscuit_pileup_args` defaults to `-p`, which keeps reads flagged as an improper pair. BISCUIT discards them by default, and post-bisulfite libraries produce many of them. NOMe-seq mode (`-N`) is always added by the workflow because HCG/GCH extraction depends on it, so leave it out of this string.
+`biscuit_pileup_args` defaults to `-p`, which keeps reads flagged as an improper pair. BISCUIT discards them by default, and post-bisulfite libraries produce many of them. NOMe-seq mode (`-N`) is always added by the workflow because the HCG/GCG/GCH context labels and the HCH conversion QC depend on it, so leave it out of this string.
+
+`nome_seq` (default `true`) states whether the library was treated with a GpC methyltransferase. In NOMe-seq, GCG carries both CpG methylation and the GpC accessibility label, so CpG methylation is read only from HCG (`<sample>_HCG.bed`). For libraries without the methyltransferase, set `nome_seq: false` at the top level or inside a gDNA batch: methscan then reads `<sample>_CG.bed`, which holds every covered CpG (HCG and GCG), roughly a third more sites in mouse. The pileup itself is unchanged; HCG rows are identical in both beds. Switching an existing batch re-runs pileup, because its VCF is temporary, and everything from Methscan preparation onwards; alignment is kept.
+
+```yaml
+nome_seq: false
+```
 
 ## Methscan configuration
 
@@ -302,7 +308,7 @@ per-cell table.
 
 | Source | Metric |
 | --- | --- |
-| `biscuit pileup -w` | HCH methylation, bisulfite conversion rate, CpG and GpC averages |
+| `biscuit pileup -w` | HCH methylation, bisulfite conversion rate, CpG and GpC averages (GpC only with `nome_seq: true`) |
 | `dupsifter` stat file | duplicate percentage |
 | `samtools flagstat` | primary, secondary, supplementary and mapped reads |
 | `trim_galore` | per-mate trimming reports, read into MultiQC |
@@ -351,7 +357,9 @@ CpG profiles reuse the existing `methscan/compact_data`. GpC profiles need
 their own `methscan/compact_data_GpC`, prepared from the `_GCH.bed` files that
 the pipeline already writes but nothing else consumes. Both are profiled
 **unfiltered**, because these plots exist to show the cells that filtering
-would remove.
+would remove. With `nome_seq: false` there is no GpC signal: the profiles show
+CpG methylation from all CpGs only, no GCH beds or `compact_data_GpC` are made,
+and the per-cell table leaves out `gpc_meth_pct`.
 
 Each region set produces one paginated PDF with a panel per cell, CpG in blue
 and GpC in red. Where the GpC labelling worked, accessibility rises over the

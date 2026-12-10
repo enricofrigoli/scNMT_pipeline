@@ -4,12 +4,13 @@ qc_dir = join(config['outdir'], 'qc')
 # Names come from reference.profile_regions and are validated as identifiers, so
 # they are safe as wildcards, path components and plot titles.
 profile_regions = config['reference'].get('profile_regions') or {}
-# CpG comes from the HCG beds the core pipeline already prepares; GpC needs its
+# CpG comes from the CpG beds the core pipeline already prepares; GpC needs its
 # own compact dataset, built from the GCH beds that were otherwise unused.
-profile_data_dirs = {
-    'CpG': join(config['outdir'], 'methscan/compact_data'),
-    'GpC': join(config['outdir'], 'methscan/compact_data_GpC'),
-}
+# Without GpC methyltransferase (nome_seq: false) there is no GpC signal, so
+# QC profiles CpG only and never requests the GCH beds.
+profile_data_dirs = {'CpG': join(config['outdir'], 'methscan/compact_data')}
+if config['nome_seq']:
+    profile_data_dirs['GpC'] = join(config['outdir'], 'methscan/compact_data_GpC')
 
 
 rule qc_flagstat:
@@ -69,13 +70,15 @@ rule qc_conversion_metrics:
         script = workflow.source_path('../scripts/summarize_hch_conversion.py')
     output:
         join(qc_dir, 'tables/conversion_metrics.tsv')
+    params:
+        gpc_option = '' if config['nome_seq'] else '--no-gpc'
     threads: 1
     resources:
         mem_mb=4000,
         walltime=60
     conda: '../envs/plotting.yaml'
     shell:
-        'python3 {input.script:q} {input.averages:q} -o {output:q}'
+        'python3 {input.script:q} {input.averages:q} {params.gpc_option} -o {output:q}'
 
 
 rule qc_per_cell_metrics:
@@ -199,10 +202,12 @@ rule qc_methscan_profile:
 rule qc_plot_region_profiles:
     input:
         cpg = join(qc_dir, 'profiles/{region}_CpG.csv'),
-        gpc = join(qc_dir, 'profiles/{region}_GpC.csv'),
+        gpc = [join(qc_dir, 'profiles/{region}_GpC.csv')] if config['nome_seq'] else [],
         script = workflow.source_path('../scripts/plot_region_profiles.py')
     output:
         join(qc_dir, 'profiles/{region}_profiles.pdf')
+    params:
+        gpc_flag = '--gpc' if config['nome_seq'] else ''
     threads: 1
     resources:
         mem_mb=4000,
@@ -212,7 +217,7 @@ rule qc_plot_region_profiles:
         r'''
         python3 {input.script:q} \
             --cpg {input.cpg:q} \
-            --gpc {input.gpc:q} \
+            {params.gpc_flag} {input.gpc:q} \
             --region {wildcards.region:q} \
             -o {output:q}
         '''

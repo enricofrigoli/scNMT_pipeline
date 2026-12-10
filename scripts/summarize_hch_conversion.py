@@ -123,10 +123,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tables", type=Path, nargs="+", help="*_meth_average.tsv files")
     parser.add_argument("-o", "--output", type=Path, required=True, help="Output TSV")
+    parser.add_argument(
+        "--no-gpc", action="store_true",
+        help="Omit GpC methylation, which is meaningless without GpC methyltransferase",
+    )
     args = parser.parse_args()
 
     table = pd.DataFrame([parse_meth_average(path) for path in args.tables])
-    columns = ["sample", "conversion_rate_pct", "hch_meth_pct", "hch_sites", *REPORTED.values()]
+    reported = [
+        column for prefix, column in REPORTED.items()
+        if not (args.no_gpc and prefix == "GC")
+    ]
+    columns = ["sample", "conversion_rate_pct", "hch_meth_pct", "hch_sites", *reported]
     table = table.reindex(columns=columns)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     table.sort_values("sample").to_csv(args.output, sep="\t", index=False)

@@ -59,6 +59,10 @@ batches:
 #   --UMI_correct
 #   --stranded umi
 
+# gDNA libraries without GpC methyltransferase use every CpG (HCG and GCG)
+# instead of HCG only. Set here for all batches, or inside one gDNA batch.
+# nome_seq: false
+
 # Optional Methscan settings apply to all batches here, or can be placed inside
 # one batch to override its settings. Uncomment and edit a complete option string.
 # Input/output paths and threads are controlled by the workflow.

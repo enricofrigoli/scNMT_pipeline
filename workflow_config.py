@@ -30,7 +30,7 @@ BATCH_OPTIONS = {
     "modality", "samples", "reference", "ilse_info",
     "umiextract_args", "umicount_args", "star_index_args", "star_align_args",
     "biscuit_index_alg", "biscuit_align_args", "biscuit_pileup_args",
-    "generate_QC_plots", "min_fastq_reads_gDNA",
+    "generate_QC_plots", "min_fastq_reads_gDNA", "nome_seq",
     *(f"methscan_{step}_args" for step in METHSCAN_STEPS),
 }
 
@@ -122,6 +122,10 @@ def normalize_config(raw_config: dict, base_dir: str | Path) -> dict:
         if isinstance(minimum, bool) or not isinstance(minimum, int) or minimum < 0:
             raise ValueError("min_fastq_reads_gDNA must be a non-negative integer")
         config["min_fastq_reads_gDNA"] = minimum
+        nome_seq = config.get("nome_seq", True)
+        if not isinstance(nome_seq, bool):
+            raise ValueError("nome_seq must be true or false")
+        config["nome_seq"] = nome_seq
         config["methscan_filter_cell_names"] = validate_methscan_args(config)
     if "cDNA" in selected:
         config["umicount_stranded"] = validate_umicount_args(config)

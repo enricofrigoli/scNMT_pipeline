@@ -182,6 +182,16 @@ class BatchConfigTests(BatchFixtures, unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "min_fastq_reads_gDNA=5"):
                 prepare_modality_config(config["batch_02"], "gDNA")
 
+    def test_nome_seq_can_be_overridden_per_batch(self):
+        for batch in ("batch_01", "batch_02"):
+            self.write_batch(batch, ("gDNA",))
+        config = self.prepared(
+            {"batch_01": {"modality": "gDNA", "nome_seq": False},
+             "batch_02": {"modality": "gDNA"}},
+        )
+        self.assertIs(config["batch_01"]["nome_seq"], False)
+        self.assertIs(config["batch_02"]["nome_seq"], True)
+
     def test_batch_metadata_override_is_independent(self):
         self.write_batch("delivery", ("gDNA",))
         delivery = self.root / "data" / "delivery" / "gDNA"
@@ -466,6 +476,30 @@ class BatchWorkflowTests(BatchFixtures, unittest.TestCase):
         for batch in ("batch_01", "batch_02"):
             self.assertNotIn(f"rule {batch}_cDNA_extract_umi:", changed)
             self.assertNotIn(f"rule {batch}_cDNA_align_to_ref:", changed)
+
+    def test_disabling_nome_seq_reextracts_cpg_only_in_the_affected_batch(self):
+        for batch in ("batch_01", "batch_02"):
+            self.write_batch(batch, ("gDNA",))
+        config = self.run_config(
+            {"batch_01": {"modality": "gDNA"}, "batch_02": {"modality": "gDNA"}},
+            reference=self.external_reference,
+        )
+        self.complete_fixture(config)
+        config["batches"]["batch_01"]["nome_seq"] = False
+        changed = self.dry_run(config)
+        # The pileup VCF is temporary, so pileup reruns; alignment does not.
+        for rule in (
+            "extract_variants", "extract_methylation_CG",
+            "prepare_methscan_data_and_rename_columns", "build_meth_anndata",
+        ):
+            self.assertIn(f"rule batch_01_gDNA_{rule}:", changed)
+        for rule in ("align_to_ref", "deduplicate_and_sort_bam", "extract_methylation"):
+            self.assertNotIn(f"rule batch_01_gDNA_{rule}:", changed)
+        self.assertNotIn("rule batch_02_gDNA_", changed)
+        prepare = self.job_blocks(changed, "batch_01_gDNA_prepare_methscan_data_and_rename_columns")
+        self.assertEqual(len(prepare), 1, changed)
+        self.assertIn("shared_cell_CG.bed", prepare[0])
+        self.assertNotIn("_HCG.bed", prepare[0])
 
     def test_appending_a_batch_preserves_completed_jobs_with_shared_star_cleanup(self):
         self.write_batch("batch_01", ("cDNA",))

@@ -233,6 +233,17 @@ class WorkflowConfigTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no FASTQ pairs passed"):
                 prepare_modality_config(config, "gDNA")
 
+    def test_nome_seq_defaults_to_true_for_gdna(self):
+        self.create_layer("gDNA", [("cell", "id")])
+        self.assertIs(self.normalized(modality="gDNA")["nome_seq"], True)
+
+    def test_nome_seq_must_be_boolean(self):
+        self.create_layer("gDNA", [("cell", "id")])
+        for value in ("false", 0, 1, None):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "nome_seq"):
+                    self.normalized(modality="gDNA", nome_seq=value)
+
     def test_min_fastq_reads_gdna_does_not_filter_cdna(self):
         self.create_modern_layer("cDNA", [("cell_A", "short")])
         config = self.normalized(modality="cDNA", min_fastq_reads_gDNA=2)
