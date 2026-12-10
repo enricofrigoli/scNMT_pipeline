@@ -49,7 +49,7 @@ snakemake -p \
   --executor lsf \
   --default-resources lsf_project=project_name mem_mb=4000 walltime=60 \
   --jobs 100 \
-  --cores 16 \
+  --cores 18 \
   --local-cores 2 \
   --sdm conda \
   --latency-wait 60 \
@@ -61,4 +61,4 @@ snakemake -p \
 
 # --jobs limits how many LSF jobs run at once; --cores is the ceiling on a
 # single job's threads and must stay at or above the largest threads: in the
-# workflow (16, generate_star_index), or Snakemake silently requests fewer.
+# workflow (18, align_to_ref), or Snakemake silently requests fewer.

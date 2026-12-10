@@ -101,9 +101,9 @@ rule align_to_ref:
         biscuit_args = config['biscuit_align_args']
     log: join(config['outdir'], 'biscuit/{sample}/{sample}.biscuit_align.log')
     # The two bisulfite indexes of a mammalian genome occupy roughly 11 GB.
-    threads: 8
+    threads: 18
     resources:
-        mem_mb=16000,
+        mem_mb=48000,
         walltime=240
     conda: '../envs/biscuit.yaml'
     shell:

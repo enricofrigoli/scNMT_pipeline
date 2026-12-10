@@ -216,9 +216,15 @@ Set `min_fastq_reads_gDNA` to skip near-empty gDNA FASTQ pairs before alignment.
 min_fastq_reads_gDNA: 0
 ```
 
-BISCUIT is pinned to `1.10.2.20260818` in `envs/biscuit.yaml`. This release
-includes the fix for malformed NOMe methylation statistics emitted by 1.7.1.
-Run with `--sdm conda` to use the pinned environment.
+BISCUIT is pinned to `1.11.0.20261112` and dupsifter to `1.4.0.20260818` in
+`envs/biscuit.yaml`; BISCUIT 1.10.2 cannot be installed with dupsifter 1.3
+(conflicting libdeflate). Since 1.10.2, BISCUIT includes the fix for malformed
+NOMe methylation statistics emitted by 1.7.1. Run with `--sdm conda` to use the
+pinned environment.
+
+`align_to_ref` requests 18 threads and 48 GB: with 8 threads and 16 GB, most
+mm39 alignments were killed by LSF for exceeding memory, and peaks reach about
+47 GB at 16 threads.
 
 `biscuit_pileup_args` defaults to `-p`, which keeps reads flagged as an improper pair. BISCUIT discards them by default, and post-bisulfite libraries produce many of them. NOMe-seq mode (`-N`) is always added by the workflow because HCG/GCH extraction depends on it, so leave it out of this string.
 
