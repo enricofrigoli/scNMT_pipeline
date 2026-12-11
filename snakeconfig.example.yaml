@@ -16,7 +16,7 @@ reference:
 
 # IDs name data/<batch>/ inputs and results/<batch>/ outputs.
 # Use only letters, digits, and underscores. Each batch requires modality.
-# Write QC reports and plots to results/<batch>/<modality>/qc/. Off by default;
+# Write QC reports and plots to results/<batch>/<modality>/qc/. On by default;
 # it can also be set inside a single batch.
 generate_QC_plots: true
 

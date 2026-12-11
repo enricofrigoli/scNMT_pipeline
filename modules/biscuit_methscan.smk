@@ -306,9 +306,155 @@ rule construct_methscan_matrix:
         'methscan matrix {params.methscan_args} --threads {threads} {input.vmrs} {input.data_dir} {output} 2> {log}'
 
 
+# Per-cell metric tables. They always run, whatever generate_QC_plots says,
+# because the cell metadata and the H5AD carry their columns; QC only adds
+# plots and MultiQC on top. They keep their qc_ names and qc/tables/ paths.
+qc_dir = join(config['outdir'], 'qc')
+
+
+rule qc_flagstat:
+    input:
+        bam = rules.deduplicate_and_sort_bam.output.bam,
+        bai = rules.index_bam.output
+    output:
+        temp(join(config['outdir'], 'biscuit/{sample}/{sample}.flagstat'))
+    threads: 1
+    resources:
+        mem_mb=2000,
+        walltime=60
+    conda: '../envs/biscuit.yaml'
+    shell:
+        'samtools flagstat {input.bam:q} > {output:q}'
+
+
+rule qc_flagstat_metrics:
+    input:
+        reports = expand(rules.qc_flagstat.output, sample=sample_to_fqid.keys()),
+        script = workflow.source_path('../scripts/summarize_flagstat.py')
+    output:
+        join(qc_dir, 'tables/flagstat_metrics.tsv')
+    threads: 1
+    resources:
+        mem_mb=4000,
+        walltime=60
+    conda: '../envs/plotting.yaml'
+    shell:
+        'python3 {input.script:q} {input.reports:q} -o {output:q}'
+
+
+rule qc_dupsifter_metrics:
+    input:
+        stats = expand(
+            rules.deduplicate_and_sort_bam.output.stats, sample=sample_to_fqid.keys()
+        ),
+        script = workflow.source_path('../scripts/summarize_dupsifter.py')
+    output:
+        join(qc_dir, 'tables/dupsifter_metrics.tsv')
+    threads: 1
+    resources:
+        mem_mb=4000,
+        walltime=60
+    conda: '../envs/plotting.yaml'
+    shell:
+        'python3 {input.script:q} {input.stats:q} -o {output:q}'
+
+
+# HCH is the only cytosine class that is neither CpG nor GpC, so it is the one
+# conversion estimate the NOMe-seq GpC label cannot inflate.
+rule qc_conversion_metrics:
+    input:
+        averages = expand(
+            rules.extract_variants.output.meth_average, sample=sample_to_fqid.keys()
+        ),
+        script = workflow.source_path('../scripts/summarize_hch_conversion.py')
+    output:
+        join(qc_dir, 'tables/conversion_metrics.tsv')
+    params:
+        gpc_option = '' if config['nome_seq'] else '--no-gpc'
+    threads: 1
+    resources:
+        mem_mb=4000,
+        walltime=60
+    conda: '../envs/plotting.yaml'
+    shell:
+        'python3 {input.script:q} {input.averages:q} {params.gpc_option} -o {output:q}'
+
+
+rule qc_per_cell_metrics:
+    input:
+        tables = [
+            rules.qc_conversion_metrics.output,
+            rules.qc_dupsifter_metrics.output,
+            rules.qc_flagstat_metrics.output,
+        ],
+        script = workflow.source_path('../scripts/collect_per_cell_metrics.py')
+    output:
+        join(qc_dir, f'tables/{config["dataset"]}.gDNA.per_cell_metrics_mqc.tsv')
+    params:
+        section_id = 'gdna_per_cell_metrics',
+        section_name = 'gDNA per-cell metrics'
+    threads: 1
+    resources:
+        mem_mb=4000,
+        walltime=60
+    conda: '../envs/plotting.yaml'
+    shell:
+        r'''
+        python3 {input.script:q} {input.tables:q} \
+            --section-id {params.section_id:q} \
+            --section-name {params.section_name:q} \
+            -o {output:q}
+        '''
+
+
+# Every cell the batch was meant to process, as decided at config time: cells
+# excluded by the samples filter are not listed, cells whose FASTQ pairs all
+# fell below min_fastq_reads_gDNA are, with that status. A params change (new
+# FASTQ, new threshold) rewrites it, and everything that reads it follows.
+rule write_cell_inventory:
+    output:
+        join(qc_dir, 'tables/cell_inventory.tsv')
+    params:
+        cells = config['cell_inventory']
+    threads: 1
+    resources:
+        mem_mb=2000,
+        walltime=10
+    run:
+        pd.DataFrame(params.cells).to_csv(output[0], sep='\t', index=False)
+
+
+# One row per cell of the inventory, with the per-cell metrics and Methscan
+# statistics joined on and a status saying how far the cell got.
+rule build_cell_metadata:
+    input:
+        inventory = rules.write_cell_inventory.output,
+        metrics = rules.qc_per_cell_metrics.output,
+        prepared = rules.prepare_methscan_data_and_rename_columns.output,
+        filtered = rules.filter_methscan_data.output,
+        script = workflow.source_path('../scripts/build_cell_metadata.py')
+    output:
+        join(config['outdir'], f'{config["dataset"]}.gDNA.cell_metadata.tsv')
+    threads: 1
+    resources:
+        mem_mb=4000,
+        walltime=60
+    conda: '../envs/plotting.yaml'
+    shell:
+        r'''
+        python3 {input.script:q} {input.inventory:q} \
+            --metrics {input.metrics:q} \
+            --prepared-stats {input.prepared:q}/cell_stats.csv \
+            --filtered-stats {input.filtered:q}/cell_stats.csv \
+            -o {output:q}
+        '''
+
+
 rule build_meth_anndata:
     input:
-        rules.construct_methscan_matrix.output
+        matrices = rules.construct_methscan_matrix.output,
+        metadata = rules.build_cell_metadata.output,
+        script = workflow.source_path('../scripts/summarize_methscan_matrix.py')
     output:
         join(config['outdir'], f'{config["dataset"]}.biscuit_methscan.h5ad')
     threads: 1
@@ -317,4 +463,8 @@ rule build_meth_anndata:
         walltime=120
     conda: '../envs/anndata.yaml'
     shell:
-        'python3 scripts/summarize_methscan_matrix.py {input}/mean_shrunken_residuals.csv.gz -o {output}'
+        r'''
+        python3 {input.script:q} {input.matrices:q}/mean_shrunken_residuals.csv.gz \
+            --obs {input.metadata:q} \
+            -o {output:q}
+        '''

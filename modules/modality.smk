@@ -14,7 +14,8 @@ wildcard_constraints:
 
 include: f"{config['pipeline']}.smk"
 
-# QC rules are additive and off by default. Rules defined inside a conditional
-# include are still re-exported by the top-level "use rule * from <module>".
+# QC plots and reports are additive and on by default (generate_QC_plots).
+# Rules defined inside a conditional include are still re-exported by the
+# top-level "use rule * from <module>".
 if config.get("generate_QC_plots"):
     include: f"qc_{config['pipeline']}.smk"

@@ -182,6 +182,54 @@ class BatchConfigTests(BatchFixtures, unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "min_fastq_reads_gDNA=5"):
                 prepare_modality_config(config["batch_02"], "gDNA")
 
+    def test_cell_inventory_lists_every_cell_the_batch_meant_to_process(self):
+        layer_dir = self.root / "data" / "batch_01" / "gDNA"
+        fastq = layer_dir / "fastq"
+        fastq.mkdir(parents=True)
+        # Below a threshold of 2 reads: deep_2 (one of deep's pairs) and shallow_1.
+        for fqid, reads in (("deep_1", 3), ("deep_2", 1), ("shallow_1", 1), ("skip_1", 3)):
+            for read in (1, 2):
+                with gzip.open(fastq / f"{fqid}_R{read}.fastq.gz", "wt") as handle:
+                    handle.write("@r\nACGT\n+\nIIII\n" * reads)
+        rows = [  # sample, FASTQ ID, run, READ_COUNT
+            ("deep", "deep_1", "run_a", "300"), ("deep", "deep_2", "run_b", "100"),
+            ("shallow", "shallow_1", "run_a", "50"), ("skip_me", "skip_1", "run_a", "70"),
+        ]
+        with (layer_dir / "metadata.tsv").open("w") as handle:
+            handle.write("SAMPLE_NAME\tFASTQ_FILE\tREAD\tRUN_ID\tREAD_COUNT\tILSE_NO\tLANE_NO\n")
+            for sample, fqid, run, count in rows:
+                for read in (1, 2):
+                    handle.write(
+                        f"{sample}\t{fqid}_R{read}.fastq.gz\t{read}\t{run}\t{count}\t42\t1\n"
+                    )
+            handle.write("\tUndetermined_S0_R1_001.fastq.gz\t1\trun_a\t9\t42\t1\n")
+        config = self.prepared(
+            {"batch_01": {"modality": "gDNA", "samples": ["deep", "shallow"]}},
+            min_fastq_reads_gDNA=2,
+        )["batch_01"]
+        with self.assertLogs("workflow_config", level="WARNING"):
+            layer = prepare_modality_config(config, "gDNA")
+        self.assertEqual(layer["sample_to_fqid"], {"deep": ["deep_1"]})
+        # skip_me was excluded by the samples filter, so the batch never meant
+        # to process it; shallow was, and keeps a row explaining why it is absent.
+        self.assertEqual(layer["cell_inventory"], [
+            {"SAMPLE_NAME": "deep", "status": "processed", "RUN_ID": "run_a;run_b",
+             "READ_COUNT": 400, "ILSE_NO": "42",
+             "fastq_ids": "deep_1;deep_2", "fastq_ids_below_min_reads": "deep_2"},
+            {"SAMPLE_NAME": "shallow", "status": "below_min_fastq_reads",
+             "RUN_ID": "run_a", "READ_COUNT": 50, "ILSE_NO": "42",
+             "fastq_ids": "shallow_1", "fastq_ids_below_min_reads": "shallow_1"},
+        ])
+
+    def test_cell_inventory_from_legacy_tables_has_no_facility_columns(self):
+        self.write_batch("batch_01", ("cDNA", "gDNA"))
+        config = self.prepared({"batch_01": {"modality": "both"}})["batch_01"]
+        self.assertEqual(prepare_modality_config(config, "gDNA")["cell_inventory"], [
+            {"SAMPLE_NAME": "shared_cell", "status": "processed",
+             "fastq_ids": "same_id", "fastq_ids_below_min_reads": ""},
+        ])
+        self.assertNotIn("cell_inventory", prepare_modality_config(config, "cDNA"))
+
     def test_nome_seq_can_be_overridden_per_batch(self):
         for batch in ("batch_01", "batch_02"):
             self.write_batch(batch, ("gDNA",))
@@ -308,7 +356,10 @@ class BatchWorkflowTests(BatchFixtures, unittest.TestCase):
         # Materialize declared outputs, then record real rule/input/param metadata.
         # Snakemake touch mode invokes no aligners or downstream analysis tools.
         completed_outputs = []
-        directories = {"compact_data", "filtered_data", "VMR_matrices"}
+        directories = {
+            "compact_data", "compact_data_GpC", "filtered_data", "VMR_matrices",
+            "multiqc_report_data",
+        }
         for line in initial_dag.splitlines():
             if line.startswith("    output: "):
                 for filename in line.split(": ", 1)[1].split(", "):
@@ -455,6 +506,9 @@ class BatchWorkflowTests(BatchFixtures, unittest.TestCase):
         self.assertIn("rule batch_01_gDNA_prepare_methscan_data_and_rename_columns:", updated)
         self.assertIn("rule batch_01_gDNA_construct_methscan_matrix:", updated)
         self.assertIn("rule batch_01_gDNA_build_meth_anndata:", updated)
+        # The new FASTQ ID changes the inventory, so the cell metadata follows.
+        self.assertIn("rule batch_01_gDNA_write_cell_inventory:", updated)
+        self.assertIn("rule batch_01_gDNA_build_cell_metadata:", updated)
         self.assertNotIn("rule batch_02_gDNA_", updated)
         self.assertEqual(previous_mtimes, {p: p.stat().st_mtime_ns for p in unchanged_batch})
 

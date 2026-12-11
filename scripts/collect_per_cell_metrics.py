@@ -21,13 +21,21 @@ MULTIQC_HEADER = """\
 
 
 def merge_tables(paths: list[Path]) -> pd.DataFrame:
-    """Outer-join per-tool tables so a missing tool leaves blanks, not gaps."""
+    """Outer-join per-tool tables so a missing tool leaves blanks, not gaps.
+
+    A column reported by more than one tool (dupsifter and samtools flagstat
+    both count primary and secondary reads) is kept once, from the first table
+    that has it, instead of being suffixed _x and _y.
+    """
     merged = None
     for path in paths:
         table = pd.read_csv(path, sep="\t", comment="#")
         if "sample" not in table.columns:
             raise ValueError(f"{path} has no 'sample' column; found {list(table.columns)}")
         table = table.drop_duplicates(subset="sample")
+        if merged is not None:
+            repeated = [c for c in table.columns if c != "sample" and c in merged.columns]
+            table = table.drop(columns=repeated)
         merged = table if merged is None else merged.merge(table, on="sample", how="outer")
     if merged is None:
         raise ValueError("No input tables were provided")

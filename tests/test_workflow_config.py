@@ -96,8 +96,8 @@ class WorkflowConfigTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "generate_QC_plots"):
                     self.normalized(generate_QC_plots=value)
 
-    def test_generate_qc_plots_defaults_to_false(self):
-        self.assertFalse(self.normalized()["generate_QC_plots"])
+    def test_generate_qc_plots_defaults_to_true(self):
+        self.assertTrue(self.normalized()["generate_QC_plots"])
 
     def test_qc_profile_regions_are_resolved_for_selected_gdna(self):
         self.create_layer("gDNA", [("cell", "id")])

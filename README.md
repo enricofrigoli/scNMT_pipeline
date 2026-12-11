@@ -263,7 +263,32 @@ Each string is passed as command-line options to the corresponding `methscan pre
 Each batch and modality writes its intermediate files, logs, and final matrix to its own directory beneath `results/` (or the configured `outdir`):
 
 - cDNA: `results/<batch>/cDNA/<batch>.star_umite.h5ad`.
-- gDNA: `results/<batch>/gDNA/<batch>.biscuit_methscan.h5ad`.
+- gDNA: `results/<batch>/gDNA/<batch>.biscuit_methscan.h5ad`, with each cell's metadata in `obs`.
+- gDNA: `results/<batch>/gDNA/<batch>.gDNA.cell_metadata.tsv`, one row per cell (see below).
+
+### gDNA cell metadata
+
+`<batch>.gDNA.cell_metadata.tsv` has one row for every cell the batch was meant
+to process: each `SAMPLE_NAME` in the metadata tables that has a FASTQ pair and
+passes the `samples` filter. Cells that never reached the matrix keep their row,
+with the measurements they did not get left empty. `status` says how far each
+cell got:
+
+| `status` | Meaning |
+| --- | --- |
+| `below_min_fastq_reads` | every FASTQ pair was below `min_fastq_reads_gDNA`; never processed |
+| `no_methscan_data` | processed, but absent from `methscan prepare` |
+| `failed_methscan_filter` | in `methscan prepare`, removed by `methscan filter` |
+| `in_matrix` | passed the filter; a row of the H5AD |
+
+The other columns are:
+
+- From the facility metadata: `RUN_ID`, `RUN_DATE`, `CYCLE_COUNT`, `INDEX`, `INSTRUMENT_MODEL`, `PIPELINE_VERSION`, `ILSE_NO` and `SEQUENCING_KIT`, each listing a cell's distinct values separated by `;`. `READ_COUNT` is the cell's read pairs, summed over its FASTQ pairs. Legacy `Sample Name` tables have none of these columns.
+- `fastq_ids`, and `fastq_ids_below_min_reads` for pairs skipped by the read threshold.
+- Every column of the per-cell metrics table (see [Quality control](#quality-control)): conversion, duplication, mapping and read counts. A count two tools both report, such as `primary_reads`, appears once.
+- `methscan_n_obs`, `methscan_n_meth` and `methscan_global_meth_frac` from the unfiltered Methscan data.
+
+The H5AD's `obs` holds the same columns for the cells in the matrix.
 
 Generated reference artifacts are stored in `results/<batch>/<modality>/reference/`, except the shared STAR index described above, which is generated beside `reference.genome`. Supplied indexes are reused at their configured locations. A batch with both modalities produces two independent matrices for subsequent manual cell matching.
 
@@ -271,15 +296,20 @@ The `star_umite` branch pools exonic and intronic UMI evidence for each gene bef
 
 ## Quality control
 
-Set `generate_QC_plots: true` to add reports and plots under
-`results/<batch>/<modality>/qc/`. It is off by default, can be set inside a
-single batch, and is purely additive: every QC rule reads files the pipeline
-already produces, so turning it on never changes an analysis result.
+`generate_QC_plots` adds reports and plots under
+`results/<batch>/<modality>/qc/`. It is on by default, can be set to false for
+all batches or inside a single batch, and is purely additive: every QC rule
+reads files the pipeline already produces, so turning it off never changes an
+analysis result.
+
+The gDNA per-cell tables under `qc/tables/` are written either way, because the
+cell metadata and the H5AD `obs` are built from them.
 
 ```
 results/<batch>/<modality>/qc/
     multiqc/multiqc_report.html                  MultiQC report for this modality
     tables/<batch>.<modality>.per_cell_metrics_mqc.tsv   one row per cell
+    tables/cell_inventory.tsv                    gDNA: cells the batch meant to process
     cell_stats.png                               gDNA: CpG count vs global methylation
     plate/plate_qc.png                           gDNA: metrics on the 384-well grid
     profiles/<region>_CpG.csv                    gDNA: Methscan profile, CpG

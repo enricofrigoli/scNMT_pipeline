@@ -16,6 +16,8 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 FIXTURE_READ_LENGTH = 50
+# Passed as an override to leave a setting out of the config entirely.
+USE_DEFAULT = object()
 
 
 def write_fastq(path, read_length=FIXTURE_READ_LENGTH):
@@ -72,8 +74,11 @@ class WorkflowDryRunTests(unittest.TestCase):
             "reference": self.reference if reference is None else reference,
             # Fixture FASTQs hold one read, below the defaultconfig threshold.
             "min_fastq_reads_gDNA": 0,
+            # QC plots are on by default; most tests here concern the core DAG.
+            "generate_QC_plots": False,
         }
         config.update(overrides)
+        config = {key: value for key, value in config.items() if value is not USE_DEFAULT}
         (self.root / "snakeconfig.yaml").write_text(yaml.safe_dump(config))
         completed = subprocess.run(
             [sys.executable, "-m", "snakemake", "-n", "--cores", "2", "--printshellcmds", *cli],
@@ -104,9 +109,16 @@ class WorkflowDryRunTests(unittest.TestCase):
                     self.assertIn("gDNA_merge_trimmed_reads", output)
                 else:
                     self.assertNotIn("gDNA_", output)
-                # QC is opt-in, so nothing under qc/ belongs in the default DAG.
-                self.assertNotIn("/qc/", output)
+                # Without QC plots, only gDNA's per-cell tables live under qc/:
+                # the cell metadata and the H5AD read them.
+                self.assertNotIn("multiqc", output)
                 self.assertNotIn("cell_stats.png", output)
+                self.assertNotIn("results/cDNA/qc/", output)
+                if modality in ("gDNA", "both"):
+                    self.assertIn("results/gDNA/fixture.gDNA.cell_metadata.tsv", output)
+                    self.assertIn(
+                        "results/gDNA/qc/tables/fixture.gDNA.per_cell_metrics_mqc.tsv", output
+                    )
                 # Every declared generated file and log must live below results/,
                 # except the shared STAR index, which is generated beside the genome.
                 index_dir = Path(self.reference["genome"]).parent / "star_index"
@@ -127,6 +139,21 @@ class WorkflowDryRunTests(unittest.TestCase):
         return dict(self.reference, profile_regions={"TSS": str(regions)})
 
     def test_qc_rules_appear_only_when_the_flag_is_set(self):
+        without = self.dry_run("both", "star_umite", reference=self.qc_reference())
+        for rule in (
+            "cDNA_qc_star_metrics", "cDNA_qc_multiqc", "gDNA_qc_plate_heatmap",
+            "gDNA_qc_methscan_cell_stats", "gDNA_qc_methscan_profile",
+            "gDNA_prepare_methscan_data_GpC", "gDNA_qc_multiqc",
+        ):
+            with self.subTest(rule=rule, generate_QC_plots=False):
+                self.assertNotIn(f"rule {rule}:", without)
+        # gDNA per-cell tables are core: the cell metadata and the H5AD need them.
+        for rule in (
+            "gDNA_qc_conversion_metrics", "gDNA_qc_dupsifter_metrics",
+            "gDNA_qc_flagstat_metrics", "gDNA_qc_per_cell_metrics",
+        ):
+            with self.subTest(rule=rule, generate_QC_plots=False):
+                self.assertIn(f"rule {rule}:", without)
         output = self.dry_run(
             "both", "star_umite",
             reference=self.qc_reference(), generate_QC_plots=True,
@@ -150,6 +177,32 @@ class WorkflowDryRunTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertIn(path, output)
+
+    def test_qc_plots_are_on_by_default(self):
+        output = self.dry_run(
+            "gDNA", "biscuit_methscan",
+            reference=self.qc_reference(), generate_QC_plots=USE_DEFAULT,
+        )
+        for rule in ("gDNA_qc_plate_heatmap", "gDNA_qc_plot_region_profiles", "gDNA_qc_multiqc"):
+            with self.subTest(rule=rule):
+                self.assertIn(f"rule {rule}:", output)
+
+    def test_gdna_h5ad_carries_the_cell_metadata(self):
+        output = self.dry_run("gDNA", "biscuit_methscan")
+        results = self.root / "results" / "gDNA"
+        self.assertIn("rule gDNA_write_cell_inventory:", output)
+        metadata = self.job_block(output, "gDNA_build_cell_metadata")
+        for path in (
+            "qc/tables/cell_inventory.tsv",
+            "qc/tables/fixture.gDNA.per_cell_metrics_mqc.tsv",
+            "methscan/compact_data/cell_stats.csv",
+            "methscan/filtered_data/cell_stats.csv",
+            "fixture.gDNA.cell_metadata.tsv",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(str(results / path), metadata)
+        anndata = self.job_block(output, "gDNA_build_meth_anndata")
+        self.assertIn(f"--obs {results / 'fixture.gDNA.cell_metadata.tsv'}", anndata)
 
     def test_qc_profiles_read_unfiltered_methscan_data(self):
         output = self.dry_run(

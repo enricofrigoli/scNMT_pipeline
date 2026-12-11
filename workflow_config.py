@@ -25,6 +25,13 @@ BISCUIT_INDEX_SUFFIXES = (
 )
 STAR_INDEX_DIRNAME = "star_index"
 READ_LENGTH_SAMPLE_FILES = 8
+# Facility metadata carried into each gDNA cell's metadata row. SAMPLE_NAME is
+# the key; READ_COUNT is summed over the cell's FASTQ pairs, the others list
+# each distinct value once.
+FACILITY_CELL_COLUMNS = (
+    "SAMPLE_NAME", "RUN_ID", "RUN_DATE", "READ_COUNT", "CYCLE_COUNT", "INDEX",
+    "INSTRUMENT_MODEL", "PIPELINE_VERSION", "ILSE_NO", "SEQUENCING_KIT",
+)
 READ_LENGTH_SAMPLE_RECORDS = 1000
 BATCH_OPTIONS = {
     "modality", "samples", "reference", "ilse_info",
@@ -79,7 +86,7 @@ def normalize_config(raw_config: dict, base_dir: str | Path) -> dict:
             "(also for modality: both)"
         )
 
-    generate_qc_plots = config.get("generate_QC_plots", False)
+    generate_qc_plots = config.get("generate_QC_plots", True)
     if not isinstance(generate_qc_plots, bool):
         raise ValueError("generate_QC_plots must be true or false")
     config["generate_QC_plots"] = generate_qc_plots
@@ -518,6 +525,49 @@ def fastq_has_min_reads(fastq: str, minimum: int) -> bool:
     return False
 
 
+def record_facility_values(cell: dict, row: pd.Series, fqid: str) -> None:
+    """Accumulate one metadata row's facility columns into its cell's record."""
+    for column in FACILITY_CELL_COLUMNS:
+        if column in ("SAMPLE_NAME", "READ_COUNT") or column not in row.index:
+            continue
+        value = str(row[column]).strip()
+        if value and value not in cell["values"].setdefault(column, []):
+            cell["values"][column].append(value)
+    # READ_COUNT is per FASTQ file. Counting mate 1 once per FASTQ ID gives read
+    # pairs; legacy per-pair tables have no READ column and one row per pair.
+    if "READ_COUNT" in row.index and str(row.get("READ", "1")).strip() == "1":
+        count = str(row["READ_COUNT"]).strip()
+        if count:
+            if not count.isdigit():
+                raise ValueError(f"READ_COUNT must be a whole number: {count!r}")
+            cell["read_counts"][fqid] = int(count)
+
+
+def cell_inventory(cells: dict, retained_fqids: set) -> list[dict]:
+    """List every cell a gDNA batch was meant to process, processed or not."""
+    inventory = []
+    for sample, cell in cells.items():
+        skipped = [fqid for fqid in cell["fqids"] if fqid not in retained_fqids]
+        record = {
+            "SAMPLE_NAME": sample,
+            # Refined from the Methscan outputs once the cell is processed.
+            "status": (
+                "below_min_fastq_reads" if len(skipped) == len(cell["fqids"])
+                else "processed"
+            ),
+        }
+        for column in FACILITY_CELL_COLUMNS:
+            if column == "READ_COUNT":
+                if cell["read_counts"]:
+                    record[column] = sum(cell["read_counts"].values())
+            elif column in cell["values"]:
+                record[column] = ";".join(cell["values"][column])
+        record["fastq_ids"] = ";".join(cell["fqids"])
+        record["fastq_ids_below_min_reads"] = ";".join(skipped)
+        inventory.append(record)
+    return inventory
+
+
 def prepare_modality_config(config: dict, modality: str) -> dict:
     """Build one isolated workflow's config and sample-to-read lookup tables."""
     layer_config = deepcopy(config)
@@ -573,6 +623,7 @@ def prepare_modality_config(config: dict, modality: str) -> dict:
     sample_to_fqid = defaultdict(list)
     fqid_to_reads = {}
     fqid_to_sample = {}
+    cells = {}
     for filename in metadata:
         for _, row in read_metadata(filename).iterrows():
             if pd.isna(row["Unique ID / Lane"]) or not row["Unique ID / Lane"].strip():
@@ -594,6 +645,10 @@ def prepare_modality_config(config: dict, modality: str) -> dict:
                 fqid_to_sample[fqid] = sample
             if fqid not in sample_to_fqid[sample]:
                 sample_to_fqid[sample].append(fqid)
+            cell = cells.setdefault(sample, {"fqids": [], "values": {}, "read_counts": {}})
+            if fqid not in cell["fqids"]:
+                cell["fqids"].append(fqid)
+            record_facility_values(cell, row, fqid)
     if not sample_to_fqid:
         raise ValueError(
             f"{modality}: no samples with FASTQ IDs were selected. Check metadata "
@@ -625,6 +680,8 @@ def prepare_modality_config(config: dict, modality: str) -> dict:
             )
     layer_config["sample_to_fqid"] = dict(sample_to_fqid)
     layer_config["fqid_to_reads"] = fqid_to_reads
+    if modality == "gDNA":
+        layer_config["cell_inventory"] = cell_inventory(cells, set(fqid_to_reads))
     if layer_config.get("star_index_generated"):
         layer_config["star_sjdb_overhang"] = detect_sjdb_overhang(fqid_to_reads, modality)
     return layer_config
