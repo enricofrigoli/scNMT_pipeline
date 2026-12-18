@@ -1,7 +1,9 @@
 """Validate configuration and resolve independent batches and demultiplexed layers."""
 
+import argparse
 from collections import defaultdict
 from copy import deepcopy
+import difflib
 from pathlib import Path
 import gzip
 import logging
@@ -39,6 +41,22 @@ BATCH_OPTIONS = {
     "biscuit_index_alg", "biscuit_align_args", "biscuit_pileup_args",
     "generate_QC_plots", "min_fastq_reads_gDNA", "nome_seq",
     *(f"methscan_{step}_args" for step in METHSCAN_STEPS),
+}
+# Top-level keys the workflow reads, plus the ones normalization adds. Other
+# keys are preserved, but one that nearly matches a known key is rejected,
+# because a misspelt option would otherwise be silently ignored.
+KNOWN_TOP_LEVEL_KEYS = BATCH_OPTIONS | {
+    "batches", "dataset", "pipeline", "datadir", "outdir",
+    "umicount_stranded", "umiextract_settings", "methscan_filter_cell_names",
+}
+# umiextract options the workflow supplies or that would change what it counts.
+UMIEXTRACT_RESERVED = {
+    "read1": "read 1 comes from the metadata",
+    "read2": "read 2 comes from the metadata",
+    "output_dir": "the output directory is fixed by the rule",
+    "cores": "cores come from the Snakemake thread allocation",
+    "logfile": "the log path is fixed by the rule",
+    "only_umi": "the workflow keeps internal reads, which umicount counts separately",
 }
 
 
@@ -136,6 +154,9 @@ def normalize_config(raw_config: dict, base_dir: str | Path) -> dict:
         config["methscan_filter_cell_names"] = validate_methscan_args(config)
     if "cDNA" in selected:
         config["umicount_stranded"] = validate_umicount_args(config)
+        # The Snakefile always merges defaultconfig.yaml, which sets the string.
+        if "umiextract_args" in config:
+            config["umiextract_settings"] = validate_umiextract_args(config)
 
     ilse_info = config.get("ilse_info") or {}
     if not isinstance(ilse_info, dict):
@@ -237,8 +258,22 @@ def detect_sjdb_overhang(fqid_to_reads: dict, modality: str) -> int:
     return longest - 1
 
 
+def reject_misspelt_keys(config: dict) -> None:
+    """Fail on an unknown top-level key that looks like a known one."""
+    for key in config:
+        if not isinstance(key, str) or key in KNOWN_TOP_LEVEL_KEYS:
+            continue
+        close = difflib.get_close_matches(key, KNOWN_TOP_LEVEL_KEYS, n=1, cutoff=0.8)
+        if close:
+            raise ValueError(
+                f"Unknown config key {key!r}; did you mean {close[0]!r}? "
+                "The workflow would ignore it."
+            )
+
+
 def normalize_run_config(raw_config: dict, base_dir: str | Path) -> dict:
     """Validate a batch manifest, or preserve the legacy single-dataset mode."""
+    reject_misspelt_keys(raw_config)
     if "batches" not in raw_config:
         return normalize_config(raw_config, base_dir)
     config = deepcopy(raw_config)
@@ -357,6 +392,75 @@ def validate_umicount_args(config: dict) -> str:
                 f"{', '.join(UMICOUNT_STRAND_MODES)}: {stranded}"
             )
     return stranded
+
+
+class RaisingArgumentParser(argparse.ArgumentParser):
+    """An argument parser that reports errors as ValueError instead of exiting."""
+
+    def error(self, message: str):
+        raise ValueError(message)
+
+
+def umiextract_parser() -> argparse.ArgumentParser:
+    """Mirror the options of UMITE's umiextract, abbreviations included."""
+    parser = RaisingArgumentParser(prog="umiextract_args", add_help=False)
+    parser.add_argument("-1", "--read1", nargs="+")
+    parser.add_argument("-2", "--read2", nargs="*")
+    parser.add_argument("-d", "--output_dir")
+    parser.add_argument("-c", "--cores")
+    parser.add_argument("-l", "--logfile")
+    parser.add_argument("-u", "--only_umi", action="store_true", default=None)
+    parser.add_argument("--umilen", type=int)
+    parser.add_argument("-a", "--anchor")
+    parser.add_argument("-t", "--trailing")
+    parser.add_argument("-s", "--search_region", type=int)
+    parser.add_argument("-f", "--fuzzy_umi", action="store_true")
+    parser.add_argument("--min_seqlen", type=int)
+    parser.add_argument("--anchor_mismatches", type=int)
+    parser.add_argument("--anchor_indels", type=int)
+    parser.add_argument("--trailing_hamming_threshold", type=int)
+    return parser
+
+
+def validate_umiextract_args(config: dict) -> dict:
+    """Check the UMI extraction options and return the settings QC needs."""
+    value = config.get("umiextract_args", "")
+    if not isinstance(value, str):
+        raise ValueError("umiextract_args must be a string of command-line options")
+    try:
+        tokens = shlex.split(value)
+    except ValueError as exc:
+        raise ValueError(f"Invalid quoting in umiextract_args: {exc}") from exc
+    try:
+        parsed, unknown = umiextract_parser().parse_known_args(tokens)
+    except ValueError as exc:
+        raise ValueError(f"Invalid umiextract_args: {exc}") from exc
+    if unknown:
+        raise ValueError(f"umiextract_args has unknown options: {' '.join(unknown)}")
+    for option, reason in UMIEXTRACT_RESERVED.items():
+        if getattr(parsed, option) is not None:
+            raise ValueError(f"umiextract_args cannot use --{option}: {reason}")
+    # UMITE silently falls back to 8 nt, which is wrong for longer UMIs.
+    if parsed.umilen is None:
+        raise ValueError(
+            "umiextract_args must set --umilen; check the UMI length of the TSO"
+        )
+    if parsed.umilen <= 0:
+        raise ValueError("umiextract_args --umilen must be a positive integer")
+    settings = {
+        "umilen": parsed.umilen,
+        "anchor": parsed.anchor if parsed.anchor is not None else "ATTGCGCAATG",
+        "trailing": parsed.trailing if parsed.trailing is not None else "GGG",
+    }
+    for key in ("anchor", "trailing"):
+        if not re.fullmatch(r"[ACGT]+", settings[key]):
+            raise ValueError(
+                f"umiextract_args --{key} must be an uppercase DNA sequence: {settings[key]!r}"
+            )
+    for option in ("anchor_mismatches", "anchor_indels", "trailing_hamming_threshold"):
+        if (getattr(parsed, option) or 0) < 0:
+            raise ValueError(f"umiextract_args --{option} must not be negative")
+    return settings
 
 
 def validate_methscan_args(config: dict) -> list[str]:

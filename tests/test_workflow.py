@@ -141,7 +141,8 @@ class WorkflowDryRunTests(unittest.TestCase):
     def test_qc_rules_appear_only_when_the_flag_is_set(self):
         without = self.dry_run("both", "star_umite", reference=self.qc_reference())
         for rule in (
-            "cDNA_qc_star_metrics", "cDNA_qc_multiqc", "gDNA_qc_plate_heatmap",
+            "cDNA_qc_star_metrics", "cDNA_qc_umiextract_metrics",
+            "cDNA_qc_multiqc", "gDNA_qc_plate_heatmap",
             "gDNA_qc_methscan_cell_stats", "gDNA_qc_methscan_profile",
             "gDNA_prepare_methscan_data_GpC", "gDNA_qc_multiqc",
         ):
@@ -159,7 +160,8 @@ class WorkflowDryRunTests(unittest.TestCase):
             reference=self.qc_reference(), generate_QC_plots=True,
         )
         for rule in (
-            "cDNA_qc_star_metrics", "cDNA_qc_umicount_metrics", "cDNA_qc_multiqc",
+            "cDNA_qc_star_metrics", "cDNA_qc_umiextract_metrics",
+            "cDNA_qc_umicount_metrics", "cDNA_qc_multiqc",
             "gDNA_qc_conversion_metrics", "gDNA_qc_dupsifter_metrics",
             "gDNA_qc_flagstat_metrics", "gDNA_qc_plate_heatmap",
             "gDNA_prepare_methscan_data_GpC", "gDNA_qc_multiqc",
@@ -416,6 +418,10 @@ class WorkflowDryRunTests(unittest.TestCase):
         self.assertIn("results/gDNA/qc/profiles/TSS_GpC.csv", output)
         self.assertIn("--gpc ", self.job_block(output, "gDNA_qc_plot_region_profiles"))
         self.assertNotIn("--no-gpc", output)
+        # GpC methylation comes from the GCH beds, never from BISCUIT's GC average.
+        conversion = self.job_block(output, "gDNA_qc_conversion_metrics")
+        self.assertIn(" --gch -o ", conversion)
+        self.assertIn("dna_only_GCH.bed", conversion)
 
     def test_without_nome_seq_qc_drops_gpc(self):
         output = self.dry_run(

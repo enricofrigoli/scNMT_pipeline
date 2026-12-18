@@ -19,10 +19,11 @@ BISCUIT_COLUMNS = (
     "sample", "chrm", "HCGn", "HCGb", "HCHGn", "HCHGb",
     "HCHHn", "HCHHb", "HCHn", "HCHb", "GCn", "GCb",
 )
+# BISCUIT's GC columns are ignored: GpC methylation comes from the GCH beds.
 OUTPUT_COLUMNS = (
-    "sample", "conversion_rate_pct", "hch_meth_pct", "hch_sites",
-    "cpg_meth_pct", "gpc_meth_pct",
+    "sample", "conversion_rate_pct", "hch_meth_pct", "hch_sites", "cpg_meth_pct",
 )
+GPC_COLUMNS = ("gpc_meth_pct", "gch_sites")
 
 
 def chromosome_row(**overrides):
@@ -70,7 +71,6 @@ class HchConversionTests(unittest.TestCase):
             "hch_meth_pct": 2.0,
             "hch_sites": 100,
             "cpg_meth_pct": 70.0,
-            "gpc_meth_pct": 60.0,
         })
 
     def test_chromosomes_are_weighted_by_observed_sites(self):
@@ -102,7 +102,6 @@ class HchConversionTests(unittest.TestCase):
         self.assertEqual(record["hch_meth_pct"], 5.0)
         self.assertEqual(record["conversion_rate_pct"], 95.0)
         self.assertEqual(record["cpg_meth_pct"], 75.0)
-        self.assertEqual(record["gpc_meth_pct"], 55.0)
 
     def test_rejects_duplicate_whole_genome_rows(self):
         path = self.write_table([
@@ -152,7 +151,7 @@ class HchConversionTests(unittest.TestCase):
                 self.assertIn(path.name, str(error.exception))
 
     def test_rejects_invalid_counts_for_each_reported_context(self):
-        for column in ("HCHn", "HCGn", "GCn"):
+        for column in ("HCHn", "HCGn"):
             for value in ("-1", "1.5", "nan", "inf", "wrong", "", "."):
                 with self.subTest(column=column, value=value):
                     path = self.write_table([chromosome_row(**{column: value})])
@@ -160,7 +159,7 @@ class HchConversionTests(unittest.TestCase):
                         CONVERSION.parse_meth_average(path)
 
     def test_rejects_invalid_percentages_for_each_reported_context(self):
-        for column in ("HCHb", "HCGb", "GCb"):
+        for column in ("HCHb", "HCGb"):
             for value in ("-0.1%", "100.001%", "nan", "inf%", "wrong"):
                 with self.subTest(column=column, value=value):
                     path = self.write_table([chromosome_row(**{column: value})])
@@ -168,7 +167,7 @@ class HchConversionTests(unittest.TestCase):
                         CONVERSION.parse_meth_average(path)
 
     def test_rejects_missing_beta_with_positive_count(self):
-        for column in ("HCHb", "HCGb", "GCb"):
+        for column in ("HCHb", "HCGb"):
             for value in (".", ""):
                 with self.subTest(column=column, value=value):
                     path = self.write_table([chromosome_row(**{column: value})])
@@ -216,7 +215,6 @@ class HchConversionTests(unittest.TestCase):
 
         self.assertEqual(record["conversion_rate_pct"], 98.0)
         self.assertEqual(record["cpg_meth_pct"], 70.0)
-        self.assertEqual(record["gpc_meth_pct"], 60.0)
 
     def test_cli_keeps_output_columns_and_sorts_cell_names(self):
         cell_b = self.write_table([chromosome_row()], sample="cell_B")
@@ -226,7 +224,7 @@ class HchConversionTests(unittest.TestCase):
         output = self.root / "qc/tables/conversion_metrics.tsv"
 
         result = subprocess.run(
-            [sys.executable, str(SCRIPT), str(cell_b), str(cell_a), "-o", str(output)],
+            [sys.executable, str(SCRIPT), str(cell_b), str(cell_a), "--no-gpc", "-o", str(output)],
             capture_output=True, text=True, check=False,
         )
 
@@ -251,11 +249,63 @@ class HchConversionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         with output.open(encoding="utf-8", newline="") as handle:
             reader = csv.DictReader(handle, delimiter="\t")
-            self.assertEqual(
-                reader.fieldnames,
-                [column for column in OUTPUT_COLUMNS if column != "gpc_meth_pct"],
-            )
+            self.assertEqual(reader.fieldnames, list(OUTPUT_COLUMNS))
             self.assertEqual(float(next(reader)["conversion_rate_pct"]), 98)
+
+    def write_gch_bed(self, sample, betas):
+        path = self.root / f"{sample}_GCH.bed"
+        path.write_text(
+            "".join(f"chr1\t{i}\t{i + 1}\t{beta:.3f}\t2\n" for i, beta in enumerate(betas)),
+            encoding="utf-8",
+        )
+        return path
+
+    def test_gpc_comes_from_gch_beds_not_from_the_gc_average(self):
+        # GCb counts GCG too; an unlabelled cell has GCH near the conversion level.
+        cell = self.write_table([chromosome_row(GCb="6.000%")], sample="cell_A")
+        self.write_gch_bed("cell_A", [0.0, 0.0, 0.0, 0.1])
+        output = self.root / "conversion_metrics.tsv"
+
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), str(cell), "--gch", "-o", str(output)],
+            capture_output=True, text=True, check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with output.open(encoding="utf-8", newline="") as handle:
+            reader = csv.DictReader(handle, delimiter="\t")
+            self.assertEqual(reader.fieldnames, [*OUTPUT_COLUMNS, *GPC_COLUMNS])
+            row = next(reader)
+        self.assertEqual(float(row["gpc_meth_pct"]), 2.5)
+        self.assertEqual(int(row["gch_sites"]), 4)
+
+    def test_gch_methylation_averages_sites_and_reports_empty_beds_as_nan(self):
+        self.assertEqual(
+            CONVERSION.gch_methylation(self.write_gch_bed("cell_A", [1.0, 0.5])),
+            {"gpc_meth_pct": 75.0, "gch_sites": 2},
+        )
+        empty = CONVERSION.gch_methylation(self.write_gch_bed("cell_B", []))
+        self.assertEqual(empty["gch_sites"], 0)
+        self.assertTrue(math.isnan(empty["gpc_meth_pct"]))
+
+    def test_gch_bed_must_be_valid(self):
+        for content in ("chr1\t1\t2\t1.5\t2\n", "chr1\t1\t2\tx\t2\n", "chr1\t1\t2\n"):
+            with self.subTest(content=content):
+                path = self.root / "bad_GCH.bed"
+                path.write_text(content, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    CONVERSION.gch_methylation(path)
+
+    def test_cli_requires_choosing_gch_or_no_gpc(self):
+        cell = self.write_table([chromosome_row()], sample="cell_A")
+        output = self.root / "conversion_metrics.tsv"
+        for extra in ([], ["--gch", "--no-gpc"]):
+            with self.subTest(extra=extra):
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), str(cell), *extra, "-o", str(output)],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertNotEqual(result.returncode, 0)
 
 
 if __name__ == "__main__":

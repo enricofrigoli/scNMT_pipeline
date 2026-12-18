@@ -41,10 +41,55 @@ rule qc_umicount_metrics:
         'python3 {input.script:q} {params.umicount_log:q} -o {output:q}'
 
 
+# umiextract reports the share of reads given a UMI only in its per-FASTQ logs.
+# The rule waits for the STAR logs, which need every extraction, and lists the
+# logs and raw read-1 files in a manifest: one command line naming them all
+# would overflow the shell for a full plate. The raw reads also show which UMI
+# length the library really has, which a wrong --umilen otherwise hides.
+umiextract_qc_rows = [
+    (sample, fqid,
+     rules.extract_umi.log[0].format(sample=sample, fqid=fqid),
+     fqid_to_reads[fqid]['read1'])
+    for sample, fqids in sample_to_fqid.items() for fqid in fqids
+]
+
+
+rule qc_umiextract_metrics:
+    input:
+        star_logs = expand(
+            rules.align_to_ref.output.final_log, sample=sample_to_fqid.keys()
+        ),
+        script = workflow.source_path('../scripts/summarize_umiextract.py')
+    output:
+        manifest = join(qc_dir, 'tables/umiextract_inputs.tsv'),
+        table = join(qc_dir, 'tables/umiextract_metrics.tsv')
+    params:
+        rows = umiextract_qc_rows,
+        umilen = config['umiextract_settings']['umilen'],
+        anchor = config['umiextract_settings']['anchor'],
+        trailing = config['umiextract_settings']['trailing']
+    log: join(qc_dir, 'logs/umiextract_metrics.log')
+    threads: 1
+    resources:
+        mem_mb=2000,
+        walltime=60
+    run:
+        with open(output.manifest, 'w', encoding='utf-8') as handle:
+            handle.write('sample\tfqid\tlog\tread1\n')
+            for row in params.rows:
+                handle.write('\t'.join(row) + '\n')
+        shell(
+            'python3 {input.script:q} {output.manifest:q} '
+            '--umilen {params.umilen} --anchor {params.anchor} --trailing {params.trailing} '
+            '-o {output.table:q} 2> {log:q}'
+        )
+
+
 rule qc_per_cell_metrics:
     input:
         tables = [
             rules.qc_star_metrics.output,
+            rules.qc_umiextract_metrics.output.table,
             rules.qc_umicount_metrics.output,
         ],
         script = workflow.source_path('../scripts/collect_per_cell_metrics.py')

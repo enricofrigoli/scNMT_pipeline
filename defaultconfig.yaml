@@ -30,18 +30,27 @@ min_fastq_reads_gDNA: 15000
 # star_index/ beside it, with --sjdbOverhang taken from the sampled read length;
 # an omitted biscuit_index is built under each batch result directory.
 
-# Set arguments for umiextract 
-# umilen: length of umi in your library preparation
-# anchor: anchor sequence preceding the umi 
+# Set arguments for umiextract
+# umilen: length of the UMI in the TSO; must be given explicitly. 8 is the
+#   Smart-seq3 TSO; TSOs with 12 random bases need --umilen 12. The cDNA QC
+#   table reports the UMI length the reads actually fit (best_umilen).
+# anchor: anchor sequence preceding the umi
 # trailing: sequence after UMI
 # search region: size of search interval from start of a read to find the umi
-# fuzzy umi: allow fuzzy umi alignment to permit minor replication errors
+# fuzzy umi: if no exact match is found, accept an anchor with errors. UMITE's
+#   own limits (2 mismatches, 1 indel, a trailing GGG with 2 mismatches) let
+#   2-3% of internal reads through with a false UMI, each then counted as a new
+#   molecule. One mismatch, one indel and one trailing mismatch keep the common
+#   first-base error (TTTGCGCAATG) and reject nearly all of those false hits.
 umiextract_args: >-
   --umilen 8
   --anchor "ATTGCGCAATG"
   --trailing "GGG"
   --search_region 30
   --fuzzy_umi
+  --anchor_mismatches 1
+  --anchor_indels 1
+  --trailing_hamming_threshold 1
 
 # Set arguments for umicount
 # mm_count_primary: count primary alignment (BAM flag 0x100) for multimapping reads

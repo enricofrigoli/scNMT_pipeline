@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workflow_config import (
     normalize_config,
+    normalize_run_config,
     prepare_modality_config,
     qc_targets,
     read_metadata,
@@ -649,6 +650,71 @@ class WorkflowConfigTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, message):
                         self.normalized(modality=modality, umicount_args=arguments)
         self.normalized(modality="gDNA", umicount_args="--stranded nonsense")
+
+    def test_umiextract_settings_are_resolved_for_selected_cdna(self):
+        arguments = (
+            '--umilen 12 --anchor "ATTGCGCAATG" --trailing GGG --search_region 30 '
+            "--fuzzy_umi --anchor_mismatches 1 --anchor_indels 1 --trailing_hamming_threshold 1"
+        )
+        for modality in ("cDNA", "both"):
+            with self.subTest(modality=modality):
+                config = self.normalized(modality=modality, umiextract_args=arguments)
+                self.assertEqual(config["umiextract_args"], arguments)
+                self.assertEqual(
+                    config["umiextract_settings"],
+                    {"umilen": 12, "anchor": "ATTGCGCAATG", "trailing": "GGG"},
+                )
+        # UMITE's own anchor and trailing defaults apply when they are left out.
+        self.assertEqual(
+            self.normalized(modality="cDNA", umiextract_args="--umilen=8 -f")["umiextract_settings"],
+            {"umilen": 8, "anchor": "ATTGCGCAATG", "trailing": "GGG"},
+        )
+        self.assertNotIn("umiextract_settings", self.normalized(modality="gDNA"))
+
+    def test_invalid_umiextract_arguments_fail_for_selected_cdna(self):
+        invalid = {
+            "--fuzzy_umi": "must set --umilen",
+            "--umilen 0": "positive",
+            "--umilen eight": "invalid int",
+            "--umilen": "expected one argument",
+            "--umilen 12 --umi_len 12": "unknown options",
+            "--umilen 12 --anchor_mismatch=1x": "invalid int",
+            "--umilen 12 --anchor_mismatches=-1": "negative",
+            "--umilen 12 --anchor_mismatches -1": "expected one argument",
+            "--umilen 12 --anchor acgt": "uppercase DNA",
+            "--umilen 12 --trailing GGN": "uppercase DNA",
+            "--umilen 12 -1 /a.fq.gz": "read1",
+            "--umilen 12 -d /elsewhere": "output_dir",
+            "--umilen 12 --output /elsewhere": "output_dir",
+            "--umilen 12 -c 4": "cores",
+            "--umilen 12 -l /log.txt": "logfile",
+            "--umilen 12 -u": "only_umi",
+            "--umilen 12 -h": "unknown options",
+            "--umilen 12 --anchor 'unclosed": "quoting",
+        }
+        for modality in ("cDNA", "both"):
+            for arguments, message in invalid.items():
+                with self.subTest(modality=modality, arguments=arguments):
+                    with self.assertRaisesRegex(ValueError, message):
+                        self.normalized(modality=modality, umiextract_args=arguments)
+        with self.assertRaisesRegex(ValueError, "string"):
+            self.normalized(modality="cDNA", umiextract_args=["--umilen", "12"])
+        self.normalized(modality="gDNA", umiextract_args="--nonsense")
+
+    def test_misspelt_top_level_keys_are_rejected(self):
+        for key, suggestion in (
+            ("umiextract_arg", "umiextract_args"),
+            ("umicount_arg", "umicount_args"),
+            ("biscuit_pileup_arg", "biscuit_pileup_args"),
+            ("nome-seq", "nome_seq"),
+        ):
+            with self.subTest(key=key):
+                config = copy.deepcopy(self.config) | {"modality": "cDNA", key: "x"}
+                with self.assertRaisesRegex(ValueError, f"did you mean {suggestion!r}"):
+                    normalize_run_config(config, self.root)
+        # Keys unlike any option are still preserved, as before.
+        config = copy.deepcopy(self.config) | {"modality": "cDNA", "custom_setting": 1}
+        self.assertEqual(normalize_run_config(config, self.root)["custom_setting"], 1)
 
     def test_normalization_preserves_unknown_keys_and_original_config(self):
         original = copy.deepcopy(self.config)

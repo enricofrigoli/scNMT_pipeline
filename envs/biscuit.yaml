@@ -4,6 +4,6 @@ channels:
   - bioconda
 dependencies:
   - biscuit=1.11.0.20261112
-  - trim-galore
+  - trim-galore=2.7.0
   - dupsifter=1.4.0.20260818
   - samtools=1.23

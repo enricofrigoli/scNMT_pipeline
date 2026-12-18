@@ -3,6 +3,10 @@
 In NOMe-seq the GpC methyltransferase methylates GpC, so CpH-based conversion
 estimates are contaminated by the accessibility signal. HCH is the only class
 that is neither CpG nor GpC, which makes it the usable conversion proxy.
+
+GpC methylation comes from the <sample>_GCH.bed written beside each table, not
+from BISCUIT's GC average: that average also counts GCG, whose CpG methylation
+makes unlabelled cells look GpC-labelled.
 """
 
 import argparse
@@ -14,10 +18,11 @@ import pandas as pd
 
 
 AVERAGE_SUFFIX = "_meth_average.tsv"
+GCH_SUFFIX = "_GCH.bed"
 # Written by "biscuit pileup -N -w". The H-prefixed columns only exist in
 # NOMe-seq mode; their absence means the pileup ran without -N.
 REQUIRED_COLUMNS = ("sample", "chrm", "HCHn", "HCHb")
-REPORTED = {"HCG": "cpg_meth_pct", "GC": "gpc_meth_pct"}
+REPORTED = {"HCG": "cpg_meth_pct"}
 
 
 def parse_count_beta(count: str, beta: str, label: str) -> tuple[int, float]:
@@ -119,21 +124,55 @@ def parse_meth_average(path: Path) -> dict:
     return record
 
 
+def gch_methylation(path: Path) -> dict:
+    """Average GCH beta over sites, as BISCUIT averages HCG for cpg_meth_pct.
+
+    biscuit vcf2bed writes chromosome, start, end, beta (0-1) and coverage.
+    """
+    total = 0.0
+    sites = 0
+    with path.open(encoding="utf-8") as handle:
+        for line_number, line in enumerate(handle, start=1):
+            fields = line.rstrip("\n").split("\t")
+            if len(fields) < 5:
+                raise ValueError(f"{path}:{line_number}: expected 5 BED columns")
+            try:
+                beta = float(fields[3])
+            except ValueError as exc:
+                raise ValueError(f"{path}:{line_number}: invalid beta {fields[3]!r}") from exc
+            if not math.isfinite(beta) or not 0 <= beta <= 1:
+                raise ValueError(f"{path}:{line_number}: beta outside 0-1: {fields[3]!r}")
+            total += beta
+            sites += 1
+    mean = 100 * total / sites if sites else float("nan")
+    return {"gpc_meth_pct": round(mean, 4), "gch_sites": sites}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tables", type=Path, nargs="+", help="*_meth_average.tsv files")
     parser.add_argument("-o", "--output", type=Path, required=True, help="Output TSV")
-    parser.add_argument(
+    gpc = parser.add_mutually_exclusive_group(required=True)
+    gpc.add_argument(
+        "--gch", action="store_true",
+        help="Report GpC methylation from the <sample>_GCH.bed beside each table",
+    )
+    gpc.add_argument(
         "--no-gpc", action="store_true",
         help="Omit GpC methylation, which is meaningless without GpC methyltransferase",
     )
     args = parser.parse_args()
 
-    table = pd.DataFrame([parse_meth_average(path) for path in args.tables])
-    reported = [
-        column for prefix, column in REPORTED.items()
-        if not (args.no_gpc and prefix == "GC")
-    ]
+    records = []
+    for path in args.tables:
+        record = parse_meth_average(path)
+        if args.gch:
+            record |= gch_methylation(path.with_name(record["sample"] + GCH_SUFFIX))
+        records.append(record)
+    table = pd.DataFrame(records)
+    reported = list(REPORTED.values())
+    if args.gch:
+        reported += ["gpc_meth_pct", "gch_sites"]
     columns = ["sample", "conversion_rate_pct", "hch_meth_pct", "hch_sites", *reported]
     table = table.reindex(columns=columns)
     args.output.parent.mkdir(parents=True, exist_ok=True)

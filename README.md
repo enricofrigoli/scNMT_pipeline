@@ -185,7 +185,11 @@ In this mode, if `modality` is omitted, `pipeline: star_umite` selects cDNA and 
 
 cDNA counting uses [UMITE](https://github.com/enricofrigoli/umite), installed from that repository at the commit pinned in `envs/umite.yaml` rather than from PyPI. The fork adds CIGAR-aware feature lookup, so a spliced read no longer overlaps features inside the intron it spans, and strand-resolved counting through `umicount --stranded`. Change the pinned commit in that file to move to a newer revision; the conda environment is rebuilt on the next run.
 
-`umiextract_args` and `umicount_args` are passed to their commands verbatim, so replace the whole string when changing an option. For `umicount_args`, the workflow supplies the inputs, outputs, log paths, cores, GTF options, and `--combine_unspliced` itself, and rejects a configuration that repeats any of them. `--no_dedup` is unsupported because the workflow requires deduplicated UMI counts and the duplicate-count matrix.
+`umiextract_args` and `umicount_args` are passed to their commands verbatim, so replace the whole string when changing an option. `umiextract_args` must set `--umilen` explicitly, because UMITE otherwise falls back to 8 nt without warning. Unknown options are rejected when the config is read, as are the inputs, output directory, log, cores and `--only_umi` (the workflow keeps internal reads, which umicount counts separately). An unknown top-level config key that nearly matches a known one, such as `umiextract_arg`, is also rejected instead of being ignored. For `umicount_args`, the workflow supplies the inputs, outputs, log paths, cores, GTF options, and `--combine_unspliced` itself, and rejects a configuration that repeats any of them. `--no_dedup` is unsupported because the workflow requires deduplicated UMI counts and the duplicate-count matrix.
+
+Set `--umilen` to the number of random bases in your TSO: the Smart-seq3 TSO has 8, other TSOs have 12. With a length that is too short, UMITE still assigns truncated UMIs to part of the reads, so the counts look plausible while dropping and merging molecules. The cDNA QC table reports the UMI length the raw reads actually fit (`best_umilen`), and its log warns when most cells disagree with `--umilen`. Libraries with different UMI lengths go into separate batches, each with its own `umiextract_args`; a batch can take a subset of one sequencing run through `samples`.
+
+The default `umiextract_args` tighten fuzzy matching to one anchor mismatch, one indel and one mismatch in the trailing GGG (`--anchor_mismatches 1 --anchor_indels 1 --trailing_hamming_threshold 1`). UMITE's own limits (2, 1, 2) let 2-3% of internal reads through with a false UMI: the "anchor" is then a genomic stretch resembling the TSO, and each false UMI is counted as a separate molecule. In cells with few TSO reads that reached 17-24% of UMI reads. The tighter limits still accept the common first-base error (`TTTGCGCAATG`) and lost 0.2-1.9% of true TSO reads in tests on 8-nt and 12-nt libraries; exact matching alone loses 5-19%.
 
 The pipeline's default `umicount_args` includes `--stranded umi`. UMITE itself defaults to `no` when you replace this string and omit `--stranded`. Configure it globally or inside a batch:
 
@@ -224,7 +228,11 @@ pinned environment.
 
 `align_to_ref` requests 18 threads and 48 GB: with 8 threads and 16 GB, most
 mm39 alignments were killed by LSF for exceeding memory, and peaks reach about
-47 GB at 16 threads.
+47 GB at 16 threads. The peak depends on read content rather than depth, and
+some cells need about 96 GB, so each retry asks for another 48 GB; run with
+`--retries 2` (or more) to use it.
+
+Trim Galore is pinned to 2.7.0 in `envs/biscuit.yaml`.
 
 `biscuit_pileup_args` defaults to `-p`, which keeps reads flagged as an improper pair. BISCUIT discards them by default, and post-bisulfite libraries produce many of them. NOMe-seq mode (`-N`) is always added by the workflow because the HCG/GCG/GCH context labels and the HCH conversion QC depend on it, so leave it out of this string.
 
@@ -326,8 +334,14 @@ combined report would imply a correspondence that does not exist.
 Per-cell mapping statistics come from STAR's `Log.final.out`, which MultiQC
 reads directly. `umicount` reports its per-cell read funnel (total reads,
 uncounted, UMI, internal and duplicate reads) into `umicount/umicount.log`;
-those lines are extracted into the per-cell table. `umiextract` now writes a
-log per FASTQ ID containing the percentage of reads carrying a UMI.
+those lines are extracted into the per-cell table. `umiextract` writes a log
+per FASTQ ID with the number of reads given a UMI; `qc/tables/umiextract_metrics.tsv`
+collects them per cell (`umiextract_umi_pct`) and adds a check of the UMI
+length on the first 10,000 raw read-1 records: `tso_start_pct` is the share
+starting with the anchor, `trailing_at_umilen_pct` the share of those with the
+trailing sequence right after `--umilen` bases, and `best_umilen` the length
+that fits most of them. `qc/logs/umiextract_metrics.log` summarizes the batch
+and warns when most cells fit a different length than `--umilen`.
 
 There is no trimming report for cDNA because no trimming step runs: adapters
 are clipped inside STAR through `star_align_args`. The closest available
@@ -338,7 +352,8 @@ per-cell table.
 
 | Source | Metric |
 | --- | --- |
-| `biscuit pileup -w` | HCH methylation, bisulfite conversion rate, CpG and GpC averages (GpC only with `nome_seq: true`) |
+| `biscuit pileup -w` | HCH methylation, bisulfite conversion rate, CpG average |
+| `<sample>_GCH.bed` | GpC methylation (`gpc_meth_pct`, `gch_sites`; only with `nome_seq: true`). BISCUIT's own GC average is not used: it includes GCG, whose CpG methylation makes unlabelled cells look labelled |
 | `dupsifter` stat file | duplicate percentage |
 | `samtools flagstat` | primary, secondary, supplementary and mapped reads |
 | `trim_galore` | per-mate trimming reports, read into MultiQC |

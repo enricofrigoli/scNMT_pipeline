@@ -101,9 +101,11 @@ rule align_to_ref:
         biscuit_args = config['biscuit_align_args']
     log: join(config['outdir'], 'biscuit/{sample}/{sample}.biscuit_align.log')
     # The two bisulfite indexes of a mammalian genome occupy roughly 11 GB.
+    # Peaks depend on read content rather than depth and some cells need about
+    # 96 GB, so every retry (--retries) asks for another 48 GB.
     threads: 18
     resources:
-        mem_mb=48000,
+        mem_mb=lambda wildcards, attempt: 48000 * attempt,
         walltime=240
     conda: '../envs/biscuit.yaml'
     shell:
@@ -360,17 +362,24 @@ rule qc_dupsifter_metrics:
 
 
 # HCH is the only cytosine class that is neither CpG nor GpC, so it is the one
-# conversion estimate the NOMe-seq GpC label cannot inflate.
+# conversion estimate the NOMe-seq GpC label cannot inflate. GpC methylation is
+# read from the GCH beds: BISCUIT's own GC average also counts GCG, whose
+# CpG methylation would make unlabelled cells look labelled.
 rule qc_conversion_metrics:
     input:
         averages = expand(
             rules.extract_variants.output.meth_average, sample=sample_to_fqid.keys()
         ),
+        gch = expand(
+            rules.extract_methylation.output.gch, sample=sample_to_fqid.keys()
+        ) if config['nome_seq'] else [],
         script = workflow.source_path('../scripts/summarize_hch_conversion.py')
     output:
         join(qc_dir, 'tables/conversion_metrics.tsv')
     params:
-        gpc_option = '' if config['nome_seq'] else '--no-gpc'
+        # The script reads each <sample>_GCH.bed beside its average table; a
+        # list of both file sets would overflow the shell for large batches.
+        gpc_option = '--gch' if config['nome_seq'] else '--no-gpc'
     threads: 1
     resources:
         mem_mb=4000,
