@@ -397,6 +397,11 @@ class WorkflowDryRunTests(unittest.TestCase):
         self.assertIn("dna_only_HCG.bed", prepare)
         self.assertNotIn("_CG.bed", prepare)
         self.assertNotIn("extract_methylation_CG", output)
+        # The first 9 bases of each read copy the random primer.
+        pileups = [line for line in output.splitlines() if "biscuit pileup" in line]
+        self.assertEqual(len(pileups), 2)
+        for line in pileups:
+            self.assertIn(" -p -5 9 ", line)
 
     def test_without_nome_seq_methscan_reads_all_cpg_beds(self):
         output = self.dry_run("gDNA", "biscuit_methscan", nome_seq=False)

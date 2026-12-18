@@ -55,7 +55,7 @@ Repository guide for agentic coding in this project.
 - Deduplicate repeated FASTQ IDs within a cell.
 - Configure Methscan through string fields `methscan_prepare_args`, `methscan_filter_args`, `methscan_smooth_args`, `methscan_scan_args`, and `methscan_matrix_args`.
 - `min_fastq_reads_gDNA` (non-negative integer; 15000 in `defaultconfig.yaml`, 0 = off) drops gDNA FASTQ pairs whose mates fall below the read threshold at config time, with a warning; cDNA ignores it.
-- Configure BISCUIT pileup through `biscuit_pileup_args`, defaulting to `-p` to keep improper pairs; the workflow always adds `-N` for NOMe-seq.
+- Configure BISCUIT pileup through `biscuit_pileup_args`, defaulting to `-p -5 9`: keep improper pairs and skip the first 9 bases of each read, which copy the 9-nt random primer and read too unmethylated. The workflow always adds `-N` for NOMe-seq.
 - `nome_seq` (boolean, default true, per-batch override) selects the CpG beds Methscan reads: `<sample>_HCG.bed` for NOMe-seq, `<sample>_CG.bed` (HCG plus GCG from the same `-N` pileup) without GpC methyltransferase. Keep `-N` and `extract_methylation` identical in both modes. With `nome_seq: false`, QC must not use GpC: profile CpG only, skip `compact_data_GpC` and the GCH beds, and omit `gpc_meth_pct` (`summarize_hch_conversion.py --no-gpc`). With `nome_seq: true`, `gpc_meth_pct` comes from the `<sample>_GCH.bed` beside each average table (`--gch`), never from BISCUIT's GC average, which includes GCG.
 - BISCUIT `align_to_ref` memory grows by 48 GB per Snakemake attempt; pin tool versions in `envs/` (Trim Galore 2.7.0).
 - Install UMITE from `github.com/enricofrigoli/umite` at the commit pinned in `envs/umite.yaml`, not from PyPI; that fork provides CIGAR-aware lookup and `umicount --stranded`.

@@ -96,10 +96,14 @@ biscuit_align_args: >-
 # Biscuit pileup parameters
 # -p: keep reads flagged as an improper pair. Post-bisulfite libraries produce
 #     many of these, and biscuit discards them by default.
+# -5: ignore the first N bases of each read (BISCUIT default 3). The 9-nt random
+#     primers of scBS/scNMT libraries are copied into the first 9 bases, where
+#     CpG methylation reads too low (positions 4-8 at 36-50% against ~61%).
 # NOMe-seq mode (-N) is always added by the workflow, also when nome_seq is
 # false: the HCG/GCG/GCH context labels and the HCH conversion QC need it.
 biscuit_pileup_args: >-
   -p
+  -5 9
 
 # NOMe-seq libraries (GpC methyltransferase) measure CpG methylation only at HCG,
 # because GCG also carries the GpC accessibility label. Set false for libraries
